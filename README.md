@@ -10,7 +10,7 @@ dibs run -k locks/deploy -- ./deploy.sh   # waits its turn, runs, releases
 
 ![dibs demo: four agents taking turns on one lock, then the watch dashboard](demo/demo.gif)
 
-<sub>Re-record it with `DIBS_BUCKET=<an existing bucket> vhs demo/demo.tape` (needs [vhs](https://github.com/charmbracelet/vhs)).</sub>
+<sub>Re-record from the repo root with `DIBS_BUCKET=<an existing bucket> vhs demo/demo.tape` (needs [vhs](https://github.com/charmbracelet/vhs)).</sub>
 
 ## Install
 
@@ -81,6 +81,10 @@ dibs run -k locks/repo/main   -o agent-1 -- git push origin main
 
 Agents on the same key queue up and take turns. Agents on different keys never block each other.
 A crashed agent can't deadlock the rest: its lease runs out and the next caller takes over.
+
+![Three agents deploy to staging one at a time while dibs watch shows who holds the lock](demo/agents.gif)
+
+<sub>Three agents all want `locks/staging`; the dashboard on top follows the lock from one to the next. Re-record with `DIBS_BUCKET=<an existing bucket> vhs demo/agents.tape` (needs vhs and tmux).</sub>
 
 Tested: ten agents each claimed the next ID from a shared counter, with a few seconds of "work" inside
 the critical section. Through `dibs run` they got IDs 1 to 10 with no duplicates. The same read, wait,

@@ -1,6 +1,6 @@
-# dibs demo. Render with: DIBS_BUCKET=<an existing bucket> vhs demo.tape
-Output demo.gif
-Output demo.mp4
+# dibs demo. Render from the repo root: DIBS_BUCKET=<an existing bucket> vhs demo/demo.tape
+Output demo/demo.gif
+Output demo/demo.mp4
 
 Set Shell "bash"
 Set FontSize 20
