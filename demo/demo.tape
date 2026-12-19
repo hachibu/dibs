@@ -16,6 +16,8 @@ Set Framerate 30
 Hide
 Type "export PATH=$PATH:$HOME/go/bin PS1='\[\e[1;35m\]❯\[\e[0m\] '"
 Enter
+Type "deploy() { for s in compiling linting testing 'building image' pushing 'rolling out'; do echo $s...; sleep 1; done; }; export -f deploy"
+Enter
 Type "clear"
 Enter
 Sleep 500ms
@@ -31,12 +33,18 @@ Sleep 1.5s
 Type "# four agents race for one deploy lock..."
 Enter
 Sleep 800ms
-Type@12ms "(for n in 1 2 3 4; do dibs run -k locks/deploy -o agent-$n --ttl 1m -- sleep 6 >/dev/null 2>&1 & done)"
+Type@12ms "(for n in 1 2 3 4; do dibs run --share -k locks/deploy -o agent-$n --ttl 1m -- bash -c deploy >/dev/null 2>&1 & done)"
 Enter
 Sleep 1200ms
 Type "dibs watch -o ada"
 Enter
-Sleep 7500ms
+Sleep 3s
+
+# open the holder's live output right under the table
+Enter
+Sleep 4500ms
+Enter
+Sleep 500ms
 
 # acquire a new lock from the dashboard (bounce + confetti)
 Type "a"

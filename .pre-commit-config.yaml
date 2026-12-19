@@ -1,0 +1,30 @@
+# Run the checks before every commit.
+#   pip install pre-commit   (or: brew install pre-commit)
+#   pre-commit install       (once per clone)
+#   pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=2048]
+      - id: detect-private-key
+
+  - repo: local
+    hooks:
+      - id: golangci-lint
+        name: golangci-lint (strict, see .golangci.yml)
+        entry: golangci-lint run ./...
+        language: system
+        types: [go]
+        pass_filenames: false
+      - id: go-mod-tidy
+        name: go.mod is tidy
+        entry: go mod tidy -diff
+        language: system
+        files: ^go\.(mod|sum)$|\.go$
+        pass_filenames: false

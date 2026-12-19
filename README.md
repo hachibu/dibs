@@ -195,6 +195,21 @@ The lock keys need `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject`; `list`
 - **No queue order.** Waiters poll every 2 seconds, and whoever gets there first after a release wins.
 - **One lock per key.** There are no shared (read) locks.
 
+## Development
+
+Lint with the strict [golangci-lint](https://golangci-lint.run/) config in `.golangci.yml`:
+
+```sh
+golangci-lint run
+```
+
+A [pre-commit](https://pre-commit.com/) hook runs it (plus a `go.mod` tidiness check and a few file-hygiene
+checks) before every commit. Set it up once per clone:
+
+```sh
+pre-commit install
+```
+
 ## Project layout
 
 ```
