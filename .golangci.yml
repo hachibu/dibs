@@ -1,0 +1,58 @@
+# golangci-lint v2, strict: every linter is on except the few listed below,
+# each disabled for a stated reason. Run with: golangci-lint run
+version: "2"
+
+run:
+  timeout: 3m
+  tests: true
+
+linters:
+  default: all
+  disable:
+    - depguard         # needs a per-project allowlist; nothing to guard here
+    - exhaustruct      # demands every struct field be set, even to zero values
+    - funcorder        # only reorders methods; churns diffs for no behavior gain
+    - gochecknoglobals # theme colors and the usage text are package-level on purpose
+    - ireturn          # bubbletea's Update must return the tea.Model interface
+    - mnd              # flags time.Second*5 and os.Args[2:]; layout math is full of them
+    - noinlineerr      # bans the idiomatic `if err := f(); err != nil`
+    - nlreturn         # wsl_v5 covers blank lines
+    - paralleltest     # no tests yet
+    - tagliatelle      # the lock JSON uses snake_case on purpose
+    - testpackage      # no tests yet, and internal tests are fine
+    - varnamelen       # short names (s, m, k, ctx) are idiomatic in small scopes
+    - wrapcheck        # errors are shown to the user as is; wrapping adds noise
+    - wsl              # deprecated; wsl_v5 replaces it
+  settings:
+    cyclop:
+      max-complexity: 15
+    errcheck:
+      check-type-assertions: true
+      check-blank: false # an explicit `_ =` is a deliberate ignore
+    funlen:
+      lines: 80
+      statements: 50
+    gocognit:
+      min-complexity: 20
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # churns struct layout for tiny memory wins
+    lll:
+      line-length: 140
+  exclusions:
+    rules:
+      - path: ^internal/cli/
+        linters: [forbidigo] # printing to stdout is what these commands are for
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gci:
+      sections: [standard, default, prefix(github.com/hachibu/dibs)]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

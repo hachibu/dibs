@@ -1,0 +1,178 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/hachibu/dibs/internal/lock"
+)
+
+// Run takes the lock, runs the command with your terminal attached, keeps the
+// lease renewed, then releases. It exits with the command's exit code.
+func Run(st lock.Store, req Options) int {
+	if code := Acquire(st, req, os.Stderr); code != 0 {
+		return code
+	}
+
+	cmd := exec.CommandContext(context.Background(), req.Argv[0], req.Argv[1:]...) //nolint:gosec // running the user's command is the point
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	var tail *tailBuf
+	if req.Share { // tee output so `dibs watch` can show it (the command sees a pipe, not a TTY)
+		tail = newTailBuf("$ "+strings.Join(req.Argv, " "), 16<<10)
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, tail), io.MultiWriter(os.Stderr, tail)
+	}
+
+	sig := make(chan os.Signal, 2) // forward Ctrl+C / SIGTERM so we still get to release
+
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sig)
+
+	var code int
+
+	err := cmd.Start()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dibs:", err)
+
+		code = 127
+	} else {
+		stop := make(chan struct{})
+		go renewLoop(st, req, stop)
+
+		if tail != nil {
+			go shareLoop(st, tail, stop)
+		}
+
+		done := make(chan error, 1)
+
+		go func() { done <- cmd.Wait() }()
+
+		var err error
+
+	wait:
+		for {
+			select {
+			case s := <-sig:
+				_ = cmd.Process.Signal(s)
+			case err = <-done:
+				break wait
+			}
+		}
+
+		close(stop)
+
+		if tail != nil {
+			publish(st, tail, true)
+		}
+
+		code = exitCode(err)
+	}
+
+	ctx, cancel := ctx30()
+	defer cancel()
+
+	if _, err := st.Release(ctx, req.Owner, false); err != nil {
+		fmt.Fprintln(os.Stderr, "dibs: lock NOT released:", err)
+
+		if code == 0 {
+			code = 1
+		}
+	} else {
+		fmt.Fprintf(os.Stderr, "released %s\n", st.Key())
+	}
+
+	return code
+}
+
+func renewLoop(st lock.Store, req Options, stop <-chan struct{}) {
+	t := time.NewTicker(req.TTL / 3)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if _, err := st.Renew(ctx, req.Owner, req.TTL, false); err != nil {
+				fmt.Fprintln(os.Stderr, "dibs: lease renewal failed:", err)
+			}
+
+			cancel()
+		}
+	}
+}
+
+// tailBuf keeps the command line plus the most recent output, capped in size.
+type tailBuf struct {
+	mu      sync.Mutex
+	head    string
+	buf     []byte
+	max     int
+	changed bool
+}
+
+func newTailBuf(head string, limit int) *tailBuf {
+	return &tailBuf{head: head, max: limit, changed: true}
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+
+	t.changed = true
+
+	return len(p), nil
+}
+
+// snapshot returns the text to publish, and whether it differs from the last one.
+func (t *tailBuf) snapshot(force bool) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	ch := t.changed || force
+	t.changed = false
+
+	return t.head + "\n" + string(t.buf), ch
+}
+
+func publish(st lock.Store, t *tailBuf, force bool) {
+	text, ch := t.snapshot(force)
+	if !ch {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_ = st.PutOutput(ctx, text) // best effort: sharing must never break the command
+}
+
+func shareLoop(st lock.Store, t *tailBuf, stop <-chan struct{}) {
+	publish(st, t, true) // show the command right away
+
+	tk := time.NewTicker(time.Second)
+	defer tk.Stop()
+
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tk.C:
+			publish(st, t, false)
+		}
+	}
+}

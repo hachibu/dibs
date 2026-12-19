@@ -1,0 +1,4 @@
+dibs
+*.exe
+/dist/
+.DS_Store
