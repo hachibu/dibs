@@ -102,7 +102,7 @@ func parseWithKey(fs *flag.FlagSet, args []string, keyFlag *string) (string, []s
 
 	// "--" before any key means the command came first: don't mistake it for the key.
 	afterDashes := len(rest) < len(args) && args[len(args)-len(rest)-1] == "--"
-	if len(rest) == 0 || afterDashes {
+	if len(rest) == 0 || rest[0] == "" || afterDashes {
 		return "", nil, errNoKey
 	}
 

@@ -5,6 +5,8 @@ import (
 	"flag"
 	"io"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,9 +73,86 @@ func TestParseWithKey(t *testing.T) {
 }
 
 func TestParseWithKeyNeedsAKey(t *testing.T) {
-	for _, args := range [][]string{nil, {"--ttl", "1m"}, {"--", "echo", "hi"}, {"-n", "2", "--", "echo", "hi"}} {
+	for _, args := range [][]string{nil, {"--ttl", "1m"}, {"--", "echo", "hi"}, {"-n", "2", "--", "echo", "hi"}, {""}, {"", "--", "x"}} {
 		if got := parse(t, args...); !errors.Is(got.err, errNoKey) {
 			t.Fatalf("args %q: err = %v, want errNoKey", args, got.err)
 		}
 	}
+}
+
+// fuzzFlags builds a flag set like the real one, minus the key flag.
+func fuzzFlags() (*flag.FlagSet, *string) {
+	var (
+		k string
+		n int
+		d time.Duration
+		s string
+		w bool
+	)
+
+	fs := flag.NewFlagSet("fuzz", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.IntVar(&n, "n", 0, "")
+	fs.IntVar(&n, "slots", 0, "")
+	fs.DurationVar(&d, "ttl", 0, "")
+	fs.StringVar(&s, "o", "", "")
+	fs.BoolVar(&w, "wait", false, "")
+
+	return fs, &k
+}
+
+var valueFlags = map[string]bool{"n": true, "slots": true, "ttl": true, "o": true}
+
+func FuzzParseWithKey(f *testing.F) {
+	f.Add("build -ttl 5m", "make test")
+	f.Add("-n 3 build", "")
+	f.Add("build --slots=2", "-n 9 -x")
+	f.Add("--", "build")
+	f.Add("", "")
+	f.Add("-n", "")
+	f.Add("-n 0x10 key", "--")
+	f.Add("key -n 99999999999999999999", "")
+	f.Add("- key", "-ttl 1s")
+	f.Add("-wait", "-wait")
+
+	f.Fuzz(func(t *testing.T, head, tail string) {
+		headArgs, tailArgs := strings.Split(head, " "), strings.Split(tail, " ")
+		if head == "" {
+			headArgs = nil
+		}
+
+		if tail == "" {
+			tailArgs = nil
+		}
+
+		args := append(append(slices.Clone(headArgs), "--"), tailArgs...)
+
+		fs, k := fuzzFlags()
+
+		key, rest, err := parseWithKey(fs, args, k)
+		if err != nil {
+			return
+		}
+
+		if key == "" {
+			t.Fatalf("empty key from %q", args)
+		}
+
+		if strings.HasPrefix(key, "-") && key != "-" {
+			t.Fatalf("flag %q returned as key from %q", key, args)
+		}
+
+		// Skip inputs where our own "--" could be a flag's value or a head token.
+		if slices.Contains(headArgs, "--") {
+			return
+		}
+
+		if n := len(headArgs); n > 0 && valueFlags[strings.TrimLeft(headArgs[n-1], "-")] {
+			return
+		}
+
+		if !slices.Equal(rest[max(0, len(rest)-len(tailArgs)):], tailArgs) {
+			t.Fatalf("args after -- changed: got rest %q for %q", rest, args)
+		}
+	})
 }

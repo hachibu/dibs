@@ -31,17 +31,27 @@ type file struct {
 // Saved returns the saved default bucket and its region.
 func Saved() (string, string) {
 	if b, err := os.ReadFile(Path()); err == nil {
-		var f file
-		if json.Unmarshal(b, &f) == nil {
-			return f.Bucket, f.Region
-		}
-
-		return "", ""
+		return parseJSON(b)
 	}
 
 	b, _ := os.ReadFile(LegacyPath())
 
-	f := strings.Fields(string(b))
+	return parseLegacy(string(b))
+}
+
+// parseJSON reads the saved config; anything unreadable means no default.
+func parseJSON(b []byte) (string, string) {
+	var f file
+	if json.Unmarshal(b, &f) != nil {
+		return "", ""
+	}
+
+	return f.Bucket, f.Region
+}
+
+// parseLegacy reads the older "BUCKET REGION" format.
+func parseLegacy(s string) (string, string) {
+	f := strings.Fields(s)
 	switch len(f) {
 	case 0:
 		return "", ""

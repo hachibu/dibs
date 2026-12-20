@@ -1,9 +1,12 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestSaveAndSaved(t *testing.T) {
@@ -45,4 +48,45 @@ func TestSavedReadsLegacyFile(t *testing.T) {
 	if b, _ := Saved(); b != "new-bucket" {
 		t.Fatalf("got %q", b)
 	}
+}
+
+func FuzzParseLegacy(f *testing.F) {
+	f.Add("old-bucket us-east-1\n")
+	f.Add("")
+	f.Add("   \t\n")
+	f.Add("only-bucket")
+	f.Add("a b c d")
+	f.Add("a\u00a0b\u2003c\x85d")
+
+	f.Fuzz(func(t *testing.T, s string) {
+		b, r := parseLegacy(s)
+
+		for _, v := range []string{b, r} {
+			if strings.IndexFunc(v, unicode.IsSpace) >= 0 {
+				t.Fatalf("whitespace in %q from %q", v, s)
+			}
+		}
+
+		if b == "" && r != "" {
+			t.Fatalf("region %q without a bucket from %q", r, s)
+		}
+	})
+}
+
+func FuzzParseJSON(f *testing.F) {
+	f.Add([]byte(`{"bucket":"b","region":"eu-west-1"}`))
+	f.Add([]byte(``))
+	f.Add([]byte(`{"bucket":`))
+	f.Add([]byte(`[1,2]`))
+	f.Add([]byte(`{"bucket":5}`))
+	f.Add([]byte(`null`))
+
+	f.Fuzz(func(t *testing.T, b []byte) {
+		bucket, region := parseJSON(b)
+
+		var want file
+		if json.Unmarshal(b, &want) == nil && (bucket != want.Bucket || region != want.Region) {
+			t.Fatalf("got %q %q for %q", bucket, region, b)
+		}
+	})
 }

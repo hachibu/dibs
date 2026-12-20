@@ -116,16 +116,27 @@ func (s Store) get(ctx context.Context, strict bool) (*Lock, string, error) {
 		return nil, "", err
 	}
 
+	l, err := decode(b, strict)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return l, aws.ToString(got.ETag), nil
+}
+
+// decode turns an object body into a Lock. In strict mode a body that is not
+// lock JSON yields ErrNotLock; otherwise it is read as a legacy plain-text lock.
+func decode(b []byte, strict bool) (*Lock, error) {
 	var l Lock
 	if json.Unmarshal(b, &l) != nil || (strict && l.Owner == "") {
 		if strict {
-			return nil, "", ErrNotLock
+			return nil, ErrNotLock
 		}
 
 		l = Lock{Owner: string(b)} // tolerate plain-text locks from older versions
 	}
 
-	return &l, aws.ToString(got.ETag), nil
+	return &l, nil
 }
 
 // TryAcquire makes one attempt. On success it returns nil, or the expired lock
