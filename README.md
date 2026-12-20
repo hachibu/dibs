@@ -9,7 +9,7 @@ can. No server, no database: a lock is a tiny file in S3, and S3 only lets one o
 ### A shared dev database
 
 Three agents, one shared dev database, zero manners: they trample each other's test data until
-`dibs run -k locks/devdb -- ./test.sh` teaches them to take turns.
+`dibs run locks/devdb -- ./test.sh` teaches them to take turns.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
@@ -26,7 +26,7 @@ where. The code is in [`examples/crawler`](examples/crawler/main.go).
 
 Two RISC-V boards, four agents, two agents per board. Flashing blind, the agents on the same board
 overwrite each other's firmware and the tests fail. Give each board its own lock
-(`dibs run -k boards/riscv-0 -- ./flash.sh riscv-0 firmware.bin`) and the two agents on a board take
+(`dibs run boards/riscv-0 -- ./flash.sh riscv-0 firmware.bin`) and the two agents on a board take
 turns, while the other board is flashed at the same time.
 
 ![Four agents share two boards: without locks they flash over each other, with a lock per board they take turns](demo/boards/boards.gif)
@@ -43,14 +43,14 @@ You need an S3 bucket: set `DIBS_BUCKET=<your-bucket>`, or run `dibs init` to cr
 
 ```sh
 # Mutex: one at a time, wherever they're started
-dibs run -k locks/deploy -- ./deploy.sh
+dibs run locks/deploy -- ./deploy.sh
 
 # Semaphore: up to 2 at a time. The command learns which slot it won in $DIBS_SLOT (0, 1, ...)
-dibs run -n 2 -k locks/gpu -- ./train.sh
+dibs run locks/gpu -n 2 -- ./train.sh
 
-dibs status -k locks/deploy      # exit 0 if free, 1 if held (add -n N for a semaphore)
-dibs list                        # who holds what
-dibs watch                       # a live dashboard of the same
+dibs status locks/deploy    # exit 0 if free, 1 if held (add -n N for a semaphore)
+dibs list                      # who holds what
+dibs watch                     # a live dashboard of the same
 ```
 
 No AWS account? `go run ./examples/fakes3` serves an in-memory S3 that supports the conditional writes

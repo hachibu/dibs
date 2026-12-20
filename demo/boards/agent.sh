@@ -18,7 +18,7 @@ say "./flash.sh $board $prog"
 tmux wait-for go2
 clear
 sleep "$delay"
-say "dibs run -k boards/$board -- ./flash.sh $board $prog"
+say "dibs run boards/$board -- ./flash.sh $board $prog"
 # One mutex per board: whoever holds it flashes; the other agent waits its turn.
-"$DEMO_DIR/dibs" run -k "boards/$board" -o "$name" --ttl 1m -- ./flash.sh "$board" "$prog"
+"$DEMO_DIR/dibs" run "boards/$board" -o "$name" --ttl 1m -- ./flash.sh "$board" "$prog"
 sleep 999

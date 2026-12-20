@@ -1,6 +1,6 @@
 # Three agents share one dev database: first without a lock, then through dibs.
 # Render from the repo root:
-#   DIBS_BUCKET=<an existing bucket> vhs demo/devdb/devdb.tape   (needs vhs, tmux, sqlite3)
+#   vhs demo/devdb/devdb.tape   (needs vhs, tmux, go, sqlite3; uses DIBS_BUCKET if set, else an in-memory fake S3)
 Output demo/devdb/devdb.gif
 
 Set Shell "bash"
@@ -33,7 +33,7 @@ Sleep 7s
 # Act 2: the fix. Change the caption, pause so it can be read, then start the agents again.
 Hide
 Ctrl+B
-Type ":set status-left ' act 2: the same agents, each test run wrapped in: dibs run -k locks/devdb -- ./test.sh '"
+Type ":set status-left ' act 2: the same agents, each test run wrapped in: dibs run locks/devdb -- ./test.sh '"
 Enter
 Show
 Sleep 2500ms

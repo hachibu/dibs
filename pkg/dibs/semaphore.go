@@ -8,7 +8,7 @@ import (
 )
 
 // Semaphore lets up to N holders in at once. Each slot is its own lock at
-// KEY/slot-0 … KEY/slot-(N-1), so `dibs status --slots N -k KEY` and
+// KEY/slot-0 … KEY/slot-(N-1), so `dibs status KEY --slots N` and
 // `dibs watch` work on it too. Everyone using a key must agree on N.
 type Semaphore struct {
 	c   *Client

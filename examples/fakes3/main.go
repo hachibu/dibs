@@ -4,7 +4,7 @@
 //	go run ./examples/fakes3 &
 //	export AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000 AWS_REGION=us-east-1 \
 //	       AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake DIBS_BUCKET=demo
-//	dibs acquire --slots 2 -k locks/db
+//	dibs acquire locks/db --slots 2
 package main
 
 import (

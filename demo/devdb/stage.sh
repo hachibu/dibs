@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lays out the dev-database demo in tmux: the dibs dashboard on top, three agents below.
-# Used by devdb.tape; needs tmux and dibs on PATH, and DIBS_BUCKET set.
+# Used by devdb.tape; needs tmux, go and sqlite3. Uses DIBS_BUCKET if set, otherwise starts the
+# in-memory fake S3 from examples/fakes3 so no AWS account is needed.
 S=devdb
 tmux kill-session -t "$S" 2>/dev/null
 
@@ -10,11 +11,25 @@ rm -rf "$DEMO_DIR"
 mkdir -p "$DEMO_DIR"
 DEMO_DB="$DEMO_DIR/dev.db"
 
-# Pass the environment explicitly: a tmux server that is already running will not inherit it.
-env_args=(-e "PATH=$PATH" -e "DEMO_DB=$DEMO_DB")
-[ -n "$DIBS_BUCKET" ] && env_args+=(-e "DIBS_BUCKET=$DIBS_BUCKET")
+go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
-tmux -f /dev/null new-session -d -s "$S" "${env_args[@]}" "dibs watch -o observer"
+if [ -z "$DIBS_BUCKET" ]; then
+  go build -o "$DEMO_DIR/fakes3" ./examples/fakes3 || exit 1
+  "$DEMO_DIR/fakes3" >/dev/null 2>&1 &
+  fakes3_pid=$!
+  trap 'kill $fakes3_pid' EXIT
+  sleep 1
+  export AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000 AWS_REGION=us-east-1 \
+         AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake DIBS_BUCKET=demo
+fi
+
+# Pass the environment explicitly: a tmux server that is already running will not inherit it.
+env_args=(-e "PATH=$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "DEMO_DB=$DEMO_DB" -e "DIBS_BUCKET=$DIBS_BUCKET")
+for v in AWS_ENDPOINT_URL_S3 AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_PROFILE; do
+  [ -n "${!v}" ] && env_args+=(-e "$v=${!v}")
+done
+
+tmux -f /dev/null new-session -d -s "$S" "${env_args[@]}" "$DEMO_DIR/dibs watch -o observer"
 tmux split-window -v -p 50 -t "$S:0.0" "bash demo/devdb/agent.sh agent-1 0"
 tmux split-window -h -p 67 -t "$S:0.1" "bash demo/devdb/agent.sh agent-2 1"
 tmux split-window -h -p 50 -t "$S:0.2" "bash demo/devdb/agent.sh agent-3 2"
@@ -35,4 +50,4 @@ tmux select-pane -t "$S:0.1" -T "agent-1"
 tmux select-pane -t "$S:0.2" -T "agent-2"
 tmux select-pane -t "$S:0.3" -T "agent-3"
 tmux select-pane -t "$S:0.0"
-exec tmux attach -t "$S"
+tmux attach -t "$S"

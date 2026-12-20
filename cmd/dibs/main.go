@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -38,11 +39,13 @@ func buildVersion() string {
 	return "dev"
 }
 
-const usage = `usage: dibs <acquire|release|run|status|list|renew|init|clean|watch|version> [flags]
-       dibs run [flags] -- COMMAND [ARGS...]
+const usage = `usage: dibs <acquire|release|status|renew> KEY [flags]
+       dibs run KEY [flags] -- COMMAND [ARGS...]
+       dibs <list|watch|init|clean|version> [flags]
+
+KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
 
   -b BUCKET     S3 bucket (env DIBS_BUCKET, else the default saved by init)
-  -k KEY        lock key (default locks/default)
   -o OWNER      who you are (default: git user.email, then user.name, then user@host)
   --ttl D       acquire/renew: lease length, e.g. 5m; an expired lock can be taken over
   --wait        acquire: keep retrying until the lock is free
@@ -91,6 +94,62 @@ var commands = map[string]bool{
 	"renew": true, cmdInit: true, cmdClean: true, "watch": true,
 }
 
+// takesKey lists the commands whose first argument is the lock key.
+var takesKey = map[string]bool{"acquire": true, "release": true, cmdRun: true, "status": true, "renew": true}
+
+var errNoKey = errors.New("a lock KEY is required, e.g. dibs run locks/deploy -- ./deploy.sh")
+
+// parseWithKey parses flags, then takes the first argument as the key, then
+// parses flags again so they work on either side of it. The older -k KEY flag
+// still works and wins. It returns the key and what is left (a run command).
+func parseWithKey(fs *flag.FlagSet, args []string, keyFlag *string) (string, []string, error) {
+	if err := fs.Parse(args); err != nil {
+		return "", nil, err
+	}
+
+	rest := fs.Args()
+	if *keyFlag != "" {
+		return *keyFlag, rest, nil
+	}
+
+	// "--" before any key means the command came first: don't mistake it for the key.
+	afterDashes := len(rest) < len(args) && args[len(args)-len(rest)-1] == "--"
+	if len(rest) == 0 || afterDashes {
+		return "", nil, errNoKey
+	}
+
+	key := rest[0]
+
+	if err := fs.Parse(rest[1:]); err != nil {
+		return "", nil, err
+	}
+
+	return key, fs.Args(), nil
+}
+
+// parseOperands parses args into c's flags and returns what is left over: for
+// run, the command; otherwise nothing. Commands that take a key also set c.key.
+func parseOperands(cmd string, fs *flag.FlagSet, c *settings, args []string) []string {
+	if !takesKey[cmd] {
+		_ = fs.Parse(args) // ExitOnError: it exits on failure
+
+		return fs.Args()
+	}
+
+	key, rest, err := parseWithKey(fs, args, &c.key)
+	if err != nil {
+		exitf(2, "%v\n\n%s", err, usage)
+	}
+
+	if cmd != cmdRun && len(rest) > 0 {
+		exitf(2, "unexpected argument %q\n\n%s", rest[0], usage)
+	}
+
+	c.key = key
+
+	return rest
+}
+
 // settings is everything parsed from the command line.
 type settings struct {
 	opts        cli.Options
@@ -128,7 +187,7 @@ func parseArgs(cmd string, args []string) settings {
 
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	fs.StringVar(&c.bucket, "b", dibsconfig.DefaultBucket(), "")
-	fs.StringVar(&c.key, "k", "locks/default", "")
+	fs.StringVar(&c.key, "k", "", "") // hidden: the older way to pass KEY
 	fs.StringVar(&c.opts.Owner, "o", "", "")
 	fs.DurationVar(&c.opts.TTL, "ttl", 0, "")
 	fs.BoolVar(&c.opts.Wait, "wait", false, "")
@@ -144,7 +203,7 @@ func parseArgs(cmd string, args []string) settings {
 
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
-	_ = fs.Parse(args) // ExitOnError: it exits on failure
+	rest := parseOperands(cmd, fs, &c, args)
 
 	c.explicit = map[string]bool{}
 
@@ -159,7 +218,7 @@ func parseArgs(cmd string, args []string) settings {
 	}
 
 	if cmd == cmdRun {
-		if c.opts.Argv = fs.Args(); len(c.opts.Argv) == 0 {
+		if c.opts.Argv = rest; len(c.opts.Argv) == 0 {
 			exitf(2, "run needs a command after --\n\n%s", usage)
 		}
 
