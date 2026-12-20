@@ -177,19 +177,38 @@ func (s Store) TryAcquire(ctx context.Context, l Lock) (*Lock, error) {
 }
 
 // Release deletes the lock if we own it (or force), and only if unchanged since read.
+// If the lock changes between the read and the delete, it is read again and
+// the result reported as if it had been read that way: ErrNotHeld if it is
+// gone, a *HeldError if someone else holds it. A lock that is still ours (it
+// was renewed) is deleted once more.
 func (s Store) Release(ctx context.Context, owner string, force bool) (*Lock, error) {
-	cur, etag, err := s.Get(ctx)
-	if err != nil {
-		return nil, err
+	const attempts = 2
+
+	for range attempts {
+		cur, etag, err := s.Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		if cur.Owner != owner && !force {
+			return cur, &HeldError{*cur}
+		}
+
+		_, err = s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &s.key, IfMatch: &etag})
+
+		switch {
+		case err == nil:
+			return cur, nil
+		case IsCode(err, "NoSuchKey"):
+			return nil, ErrNotHeld
+		case IsCode(err, "PreconditionFailed", "ConditionalRequestConflict"):
+			continue // changed under us: look again
+		}
+
+		return cur, err
 	}
 
-	if cur.Owner != owner && !force {
-		return cur, &HeldError{*cur}
-	}
-
-	_, err = s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &s.key, IfMatch: &etag})
-
-	return cur, err
+	return nil, ErrRace
 }
 
 // IsCode reports whether err is an AWS API error with one of the given codes.
