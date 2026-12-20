@@ -11,7 +11,7 @@ this file covers how to change it.
 - `internal/tui`: the `dibs watch` full-screen dashboard (bubbletea, lipgloss).
 - `internal/lock`: the lock engine on S3 conditional writes (`If-None-Match: *`, `If-Match`).
 - `internal/config`: the saved default bucket and owner detection.
-- `internal/s3test`: an in-memory S3 server for tests (`s3test.NewServer()`), like `httptest`.
+- `internal/s3test`: an in-memory S3 server for tests (`s3test.New()`), named like `httptest`.
   It serves only what dibs uses.
 - `internal/clocktest`: a fake clock you advance by hand, so expiry tests don't sleep.
 - `pkg/dibs`: the public Go SDK (Mutex, Semaphore, Lease). Changing its exported API is a
@@ -26,8 +26,8 @@ this file covers how to change it.
 | `make unit` | `go test -race` without the `integration` build tag. |
 | `make lint` | golangci-lint (nearly every linter, see `.golangci.yml`), nilaway, actionlint, `go mod tidy -diff`. |
 | `make check` | `make lint` and `make test`. Run it before pushing. |
-| `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). |
-| `make fuzz FUZZTIME=1m` | Fuzzes every target. CI does this nightly for longer. |
+| `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
+| `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
 | `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. |
 
 Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
@@ -45,7 +45,7 @@ skip it with `--no-verify`; fix what it reports.
    PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
    with a line saying whether the command line or the public Go SDK changed.
 4. The PR needs the required checks (`test`, `lint`, `version`) to pass, and must be up to
-   date with `main`.
+   date with `main`. `test-macos` runs too; treat a failure there as real.
 5. On merge, CI runs `make test`, tags `VERSION`, publishes the GitHub release, and checks that
    `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that version.
 
