@@ -3,7 +3,9 @@
 `Mutex.tla` is a TLA+ specification of the dibs mutex: the protocol in `internal/lock/lock.go`
 (`TryAcquire`, `Renew`, `Release`) run by several clients against one S3 object, with the SDK
 lease (`pkg/dibs/lease.go`) deciding when a client stops believing it holds the lock. TLC checks
-it under each `*.cfg`. The semaphore is not specified yet.
+it under each config `check.sh` lists. The semaphore is not specified yet. `MutexTrace.tla`
+writes behaviours of the spec that a Go test replays against the code
+([below](#replaying-behaviours-against-the-code)).
 
 ```sh
 make tla   # downloads the pinned tla2tools.jar into .tla/, then runs spec/check.sh
@@ -150,6 +152,113 @@ This check makes sure the model is not vacuous. With no freezes or skew, a clien
 over a crashed holder's lock: A acquires at 0 and crashes at 2, and at 3 B sees the lease expired
 and takes it over. So the configs that pass do not pass because nothing ever happens.
 
+## Replaying behaviours against the code
+
+TLC checks the spec, but nothing so far checks that the code does what the spec says. So TLC
+also writes behaviours of the spec (sequences of steps, each with what it expects), and
+`TestSpecTraces` in `internal/lock` replays each one against the real `lock.Store` on an
+in-memory S3 (`s3test`), failing at the first step where the code disagrees. A change to the
+code that breaks the protocol fails `make test` there, with the behaviour and the step.
+
+```sh
+make spec-traces   # regenerate the committed behaviours (internal/lock/testdata/spectraces/)
+make spec-replay   # replay a fresh random batch; SEED=n repeats one (CI: a new seed each run)
+```
+
+### How TLC writes them
+
+`MutexTrace.tla` extends `Mutex` and only watches: `TraceNext` is `Next` with each step also
+appended to a history variable `hist`, as a record of the action, the client, the S3 request,
+the outcome and the object left behind. `Mutex.tla` and the check configs are unchanged, so
+`make tla` checks exactly what it did before. Writing uses only what ships in
+`tla2tools.jar` v1.8.0: the `Json` module's `ndJsonSerialize` (a Java override in the jar) and
+`TLCGet("stats").traces`. No CommunityModules are needed. (TLC's own
+`-simulate file=...` writes each behaviour as a TLA+ module rather than data, and ignores
+`ALIAS`; `-dumpTrace json` writes only a counterexample.)
+
+- **Random behaviours** (`spec/traces.sh`, `MutexTrace.cfg` and `MutexTraceTwins.cfg`): TLC
+  in simulation mode, `-simulate num=N -seed S -depth 1000 -deadlock -workers 1`. A behaviour
+  ends after `MaxSteps` steps or when nothing can happen; the invariant `Emit` (always true)
+  then writes it to `behaviour-<n>.ndjson`. One worker makes a seed's output reproducible. The
+  bounds are `Mutex.cfg`'s, with the clock running to 8 and at most one crash. To spend the
+  steps on contention rather than on noise, random behaviours are shaped (`Shape` in the
+  module, only narrowing the choices): at most 3 freezes, a client that found the lock held
+  waits for the clock to move before polling again, and a holder keeps the lock for at least a
+  tick before releasing. `MutexTraceTwins.cfg` gives two clients one owner name, which makes
+  them renew and delete each other's locks.
+- **Shortest behaviours to rare steps** (`MutexTraceFind.cfg`, `make spec-traces` only): some
+  outcomes need an unlikely interleaving (`ErrReleaseRace` needs the lock to change under two
+  delete attempts in a row) and random behaviours almost never reach them. For each step in
+  `traces.sh`'s `targets`, TLC model-checks breadth first with `VIEW TraceView` (the spec's
+  variables, plus whether the target was reached, so `hist` does not multiply the states), and
+  the invariant `Find` writes the first behaviour that reaches it, a shortest one, then fails
+  to stop TLC.
+
+### Format
+
+One file per behaviour, one JSON object per line. The first line holds the constants:
+`{"ttl":2,"clients":{"c1":"c1","c2":"shared",...},"skew":{...},"max_time":8}`, where
+`clients` maps each client to the owner name it writes. Then one line per step:
+
+| Field | On | Meaning |
+|---|---|---|
+| `step`, `act` | every step | Step number and action: `Tick`, `Crash`, `Pause`, `Resume`, `BeginAcquire`, `Create`, `AcqGet`, `Take`, `BeginRenew`, `RenGet`, `RenPut`, `BeginRelease`, `RelGet`, `RelDel`. |
+| `now` | `Tick` | The global clock after the tick. |
+| `client`, `clock` | client steps | The client, and its clock's reading (`now` plus its skew). |
+| `acq` | `BeginAcquire`, PUTs | `acquired_at` of the lock built, or written by the PUT. |
+| `owner` | PUTs | The owner name written. |
+| `req` | requests | `PUT If-None-Match`, `GET`, `PUT If-Match` or `DELETE If-Match`. |
+| `fresh` | requests | Whether the ETag the client read is still the object's (what an `If-Match` depends on). |
+| `out` | requests | What the Go call returns, once this request ends it: `ok`, `race` (`ErrRace`), `held` (`*HeldError`), `not_held` (`ErrNotHeld`), `renew_race`, `release_race`, `no_such_key` (a renew's `PUT If-Match` on a deleted lock). `continue` while the call has more requests to make. |
+| `s3` | requests | The object after the step: `{"exists","owner","acq"}`. |
+
+### How the Go test replays them
+
+The spec splits each Go call into its S3 requests, and other clients' steps fall between
+them; that interleaving is the point. `Store` has no exported per-request methods, so the
+replay drives the real calls (`TryAcquire`, `Renew`, `Release`) and controls their requests
+instead: each client's `s3.Client` gets an HTTP client that holds every request until the
+replay forwards it to S3 at the step the spec takes it. A behaviour gets a fresh `s3test`
+server, and each client its own `Store` and fake clock, set to the step's `clock`.
+
+| Spec step | Go |
+|---|---|
+| `BeginAcquire` | Builds `lock.Lock{owner, acquired_at = acq, ttl}`, as the CLI and SDK do. |
+| `Create` | Starts `TryAcquire(lock)`; its `PUT If-None-Match` goes through. |
+| `AcqGet`, `Take` | The same call's `GET`, then its takeover `PUT If-Match`. |
+| `BeginRenew` | Nothing (the SDK decides to renew). |
+| `RenGet`, `RenPut` | `Renew(owner, 0, false)`: its `GET`, then its `PUT If-Match`. |
+| `BeginRelease` | Nothing. |
+| `RelGet`, `RelDel` | `Release(owner, false)`: its `GET`, then its `DELETE If-Match`, and again on a retry. |
+| `Crash` | The call in progress, if any, gets an error for its pending request and ends. |
+| `Pause`, `Resume`, `Tick` | Nothing: a frozen client's call waits at its gate, and every step carries its clock. |
+
+An answer from S3 reaches the call at the client's next step, not at once, so what the code
+does with it happens at that step's clock reading. This matters for a renew: the code reads
+the clock for the new `acquired_at` between its `GET` and its `PUT`, and the spec at the
+`PUT`. (A real schedule: the `GET`'s answer was slow.) When the spec says the call ends at a
+step, the answer is delivered then and the call must return.
+
+At each request step the test checks, and fails with the file, the step and the steps leading
+to it if any differ:
+- that the call sends the request the spec takes (method and condition), and not some other
+  request, or none;
+- for an `If-Match`, that S3's current ETag matches the one sent exactly when `fresh` says so;
+- the call's result against `out` (and that a takeover returns the lock it replaced);
+- the object in S3 against `s3`.
+
+Model-only state (`held`, `last`, freezes, `Margin`) has no counterpart in `lock.Store` and is
+not checked; neither is the SDK's lease logic. `TestSpecTracesCoverOutcomes` checks that the
+committed corpus reaches every outcome above, so a regenerated corpus cannot quietly lose one.
+
+**Whole-second clocks and ETags.** The spec assumes every successful write gives the object a
+new ETag. S3's ETag is the MD5 of the body, so it does only because the code never writes the
+same body twice: `acquired_at` has nanoseconds. The replay's clocks tick in whole seconds, and
+with two clients sharing an owner name a client can delete a lock and write an identical one
+back within a tick; the old ETag then matches again and a stale `DELETE If-Match` succeeds
+where the spec says it fails. (Found by the replay; see below.) The replay's `s3test` is
+therefore told to give every write a new ETag (`UniqueETags`), as real clocks do in effect.
+
 ## Things in the code this surfaced
 
 - `dibs run` never stops the command when the lease is lost. `renewLoop` logs
@@ -166,3 +275,9 @@ and takes it over. So the configs that pass do not pass because nothing ever hap
   modelled: in the model a holder gives up exactly at its deadline.
 - With a shared owner name, a renew by the holder with the slower clock moves `acquired_at`
   backwards, shortening the successor's lease (see `NoStaleDelete`).
+- The `If-Match` checks rely on every lock body being new. S3's ETag is the MD5 of the body,
+  so a write of a body identical to an earlier version (same owner name, same `acquired_at` to
+  the nanosecond) brings that version's ETag back, and a client still holding it can delete or
+  overwrite the new lock. The code makes this practically impossible with nanosecond
+  `acquired_at` values; a coarse clock with shared owner names would not. The spec models
+  ETags as always new, which the replay found against whole-second clocks.
