@@ -12,8 +12,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/internal/lock"
+	"github.com/hachibu/dibs/internal/s3test"
 )
 
 // beforeDelete runs hook once, just before the first DELETE is forwarded.
@@ -53,7 +53,7 @@ func racingStoresAlways(
 ) (lock.Store, lock.Store) {
 	t.Helper()
 
-	srv := httptest.NewServer(fakes3.New())
+	srv := httptest.NewServer(s3test.New())
 	t.Cleanup(srv.Close)
 
 	mk := func(hc aws.HTTPClient) *s3.Client {

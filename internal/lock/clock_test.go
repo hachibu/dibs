@@ -6,16 +6,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hachibu/dibs/internal/clockfake"
+	"github.com/hachibu/dibs/internal/clocktest"
 	"github.com/hachibu/dibs/internal/lock"
 )
 
 // clockStore is a store whose idea of "now" is the returned fake clock.
-func clockStore(t *testing.T, key string) (lock.Store, *clockfake.Clock) {
+func clockStore(t *testing.T, key string) (lock.Store, *clocktest.Clock) {
 	t.Helper()
 
 	st, _ := countingStore(t, key)
-	clk := clockfake.New()
+	clk := clocktest.New()
 
 	return st.WithClock(clk.Now), clk
 }

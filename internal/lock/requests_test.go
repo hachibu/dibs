@@ -10,16 +10,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/internal/lock"
+	"github.com/hachibu/dibs/internal/s3test"
 )
 
 // countingStore is like newStore but keeps the fake so tests can read its
 // request counters.
-func countingStore(t *testing.T, key string) (lock.Store, *fakes3.Server) {
+func countingStore(t *testing.T, key string) (lock.Store, *s3test.Server) {
 	t.Helper()
 
-	fake := fakes3.New()
+	fake := s3test.New()
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 
@@ -33,7 +33,7 @@ func countingStore(t *testing.T, key string) (lock.Store, *fakes3.Server) {
 	return lock.NewStore(c, "test", key, "us-east-1"), fake
 }
 
-func wantRequests(t *testing.T, fake *fakes3.Server, want map[string]int) {
+func wantRequests(t *testing.T, fake *s3test.Server, want map[string]int) {
 	t.Helper()
 
 	got := fake.Requests()

@@ -13,14 +13,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/internal/lock"
+	"github.com/hachibu/dibs/internal/s3test"
 )
 
 func newStore(t *testing.T, key string) lock.Store {
 	t.Helper()
 
-	srv := httptest.NewServer(fakes3.New())
+	srv := httptest.NewServer(s3test.New())
 	t.Cleanup(srv.Close)
 
 	c := s3.New(s3.Options{

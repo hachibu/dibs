@@ -1,8 +1,8 @@
-// Package fakes3 is a tiny in-memory S3 for tests and local demos. It serves
+// Package s3test is a tiny in-memory S3 for tests and local demos. It serves
 // only what dibs uses: path-style GET/PUT/DELETE of objects with the
 // conditional headers (If-None-Match: *, If-Match), ListObjectsV2, and
 // CreateBucket. It is not a general S3 emulator.
-package fakes3
+package s3test
 
 import (
 	"bufio"
@@ -36,7 +36,7 @@ type Server struct {
 	reqs map[string]int
 }
 
-// New returns an empty fake S3.
+// New returns an empty in-memory S3 handler.
 func New() *Server {
 	return &Server{objs: map[string]object{}, ops: map[string]int{}, reqs: map[string]int{}}
 }
