@@ -214,6 +214,8 @@ func TestLeaseSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	defer func() { _ = m.Release(context.Background()) }()
+
 	if m.Slot() != -1 {
 		t.Fatalf("mutex slot = %d, want -1", m.Slot())
 	}
@@ -225,10 +227,14 @@ func TestLeaseSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	defer func() { _ = a.Release(context.Background()) }()
+
 	b, err := sem.TryAcquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	defer func() { _ = b.Release(context.Background()) }()
 
 	if a.Slot() == b.Slot() || a.Slot() < 0 || a.Slot() > 1 || b.Slot() < 0 || b.Slot() > 1 {
 		t.Fatalf("slots %d and %d, want 0 and 1 in some order", a.Slot(), b.Slot())
@@ -291,9 +297,12 @@ func TestFullSemaphoreFreesUpWhenALeaseExpires(t *testing.T) {
 	sem := c.Semaphore("locks/s", 2, dibs.WithTTL(time.Hour))
 
 	for range 2 {
-		if _, err := sem.TryAcquire(ctx); err != nil {
+		l, err := sem.TryAcquire(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
+
+		defer func() { _ = l.Release(context.Background()) }() // the first is lost by then
 
 		clk.Advance(10 * time.Minute)
 	}
