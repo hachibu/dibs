@@ -10,14 +10,17 @@ DEMO_DIR="${TMPDIR:-/tmp}/dibs-crawler-demo"
 rm -rf "$DEMO_DIR"
 mkdir -p "$DEMO_DIR"
 
-go build -o "$DEMO_DIR/crawler" ./examples/crawler || exit 1
+go build -o "$DEMO_DIR/crawler" ./demo/crawler || exit 1
 go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
 # Fail fast if there is no saved bucket or no working AWS credentials.
 "$DEMO_DIR/dibs" list >/dev/null 2>&1 || { echo "demo needs a bucket and AWS credentials: run 'dibs init' first (see README)"; exit 1; }
 
+bucket=$(sed -n 's/.*"bucket": *"\([^"]*\)".*/\1/p' "$HOME/.dibs/config.json" 2>/dev/null)
+[ -n "$bucket" ] || { echo "no saved bucket in ~/.dibs/config.json: run 'dibs init' first (see README)"; exit 1; }
+
 # Pass the environment explicitly: a tmux server that is already running will not inherit it.
-env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_DIR=$DEMO_DIR")
+env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "DEMO_BUCKET=$bucket")
 for v in AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_ENDPOINT_URL_S3; do
   [ -n "${!v}" ] && env_args+=(-e "$v=${!v}")
 done

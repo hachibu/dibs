@@ -17,5 +17,5 @@ tmux wait-for go2
 clear
 sleep "$delay"
 say "crawler -slots 2   # 2 at once, shared through dibs"
-"$DEMO_DIR/crawler" -slots 2 -max 10 -url "http://$site/" 2>&1 | sed -u 's/^ *[0-9.]*s  //'
+"$DEMO_DIR/crawler" -b "$DEMO_BUCKET" -slots 2 -max 10 -url "http://$site/" 2>&1 | sed -u 's/^ *[0-9.]*s  //'
 sleep 999

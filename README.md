@@ -31,7 +31,7 @@ turns, while the other board is flashed at the same time.
 Three crawlers, one website that can only handle 2 requests at the same time. With no limit they
 swamp it and most requests get a 503. Make every request take a slot of a shared 2-slot semaphore
 (`dibs.Semaphore`) and the site never sees more than 2 at once, however many crawlers are running or
-where. The code is in [`examples/crawler`](examples/crawler/main.go).
+where. The code is in [`demo/crawler`](demo/crawler/main.go).
 
 ![Three crawlers hit one site: without a limit most requests get a 503, with a shared dibs semaphore the site never sees more than 2 at once](demo/crawler/crawler.gif)
 

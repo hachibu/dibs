@@ -11,8 +11,8 @@
 // To see the limit hold across processes, serve the demo site once and point
 // several crawlers at it:
 //
-//	go run ./examples/crawler -serve 127.0.0.1:8080 -slots 2
-//	go run ./examples/crawler -url http://127.0.0.1:8080/ -slots 2   # in 3 terminals
+//	go run ./demo/crawler -serve 127.0.0.1:8080 -slots 2
+//	go run ./demo/crawler -url http://127.0.0.1:8080/ -slots 2   # in 3 terminals
 package main
 
 import (
@@ -34,7 +34,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	dibsconfig "github.com/hachibu/dibs/internal/config"
 	"github.com/hachibu/dibs/pkg/dibs"
 )
 
@@ -49,7 +48,7 @@ func main() {
 
 func run() error {
 	var (
-		bucket  = flag.String("b", dibsconfig.DefaultBucket(), "S3 bucket (default: the one saved by `dibs init`)")
+		bucket  = flag.String("b", "", "S3 bucket (required unless -slots 0)")
 		key     = flag.String("k", "", "semaphore key (default crawl/<host>)")
 		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key (0: no limit)")
 		workers = flag.Int("workers", 6, "concurrent fetchers in this process")
@@ -127,7 +126,7 @@ func run() error {
 }
 
 var (
-	errNoBucket = errors.New("need a bucket: -b, or run `dibs init` first")
+	errNoBucket = errors.New("need a bucket: pass -b NAME")
 	errSlots    = errors.New("-slots must be 0 (no limit) or more")
 )
 
