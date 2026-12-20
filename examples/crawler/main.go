@@ -126,17 +126,43 @@ var (
 )
 
 // limiter runs fn once a request may go out, and frees its place when fn returns.
+// note reports what the worker is doing while it waits, for the crawl log.
 type limiter interface {
-	Do(ctx context.Context, fn func(context.Context) error) error
+	Do(ctx context.Context, note func(string), fn func(context.Context) error) error
 }
 
 type noLimit struct{}
 
-func (noLimit) Do(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+func (noLimit) Do(ctx context.Context, _ func(string), fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+// dibsLimiter holds a slot of a dibs.Semaphore for the length of each request.
+type dibsLimiter struct{ sem *dibs.Semaphore }
+
+func (l dibsLimiter) Do(ctx context.Context, note func(string), fn func(context.Context) error) error {
+	lease, err := l.sem.TryAcquire(ctx)
+	if errors.Is(err, dibs.ErrHeld) { // every slot is taken: say so, then wait for one
+		note("waiting for a slot...")
+
+		lease, err = l.sem.Acquire(ctx)
+		if err == nil {
+			note("got a slot")
+		}
+	}
+
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
+
+	return fn(ctx)
+}
 
 // newDibsLimiter is the whole integration: a dibs.Semaphore shared by every
 // crawler that uses the same bucket and key.
-func newDibsLimiter(bucket, key string, n int) (*dibs.Semaphore, error) {
+func newDibsLimiter(bucket, key string, n int) (limiter, error) {
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		return nil, err
@@ -149,7 +175,7 @@ func newDibsLimiter(bucket, key string, n int) (*dibs.Semaphore, error) {
 	host, _ := os.Hostname()
 	c := dibs.New(s3.NewFromConfig(cfg), bucket, dibs.WithOwner(fmt.Sprintf("crawler@%s (pid %d)", host, os.Getpid())))
 
-	return c.Semaphore(key, n), nil
+	return dibsLimiter{c.Semaphore(key, n)}, nil
 }
 
 type crawler struct {
@@ -199,7 +225,11 @@ func (c *crawler) fetch(worker int, page string) {
 	)
 
 	// The request is the only part that holds a slot; parsing the page does not.
-	err := c.lim.Do(ctx, func(ctx context.Context) error {
+	note := func(msg string) {
+		_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %s\n", time.Since(c.t0).Seconds(), worker, msg)
+	}
+
+	err := c.lim.Do(ctx, note, func(ctx context.Context) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, page, nil)
 		if err != nil {
 			return err
