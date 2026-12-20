@@ -26,3 +26,4 @@ jobs:
           version: v2.11.1
       - run: go mod tidy -diff
       - run: make nilaway
+      - run: make vuln

@@ -1,9 +1,10 @@
 FUZZTIME ?= 30s
 # nilaway has no tagged releases; pin the pseudo-version of a known-good commit.
 NILAWAY_VERSION ?= v0.0.0-20261219224529-b6c9e6a8ff7a
+GOVULNCHECK_VERSION ?= v1.11.0
 
 .DEFAULT_GOAL := help
-.PHONY: help test unit integration fuzz lint nilaway check
+.PHONY: help test unit integration fuzz lint nilaway vuln check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -37,5 +38,8 @@ lint: ## golangci-lint, nilaway and go mod tidy check
 
 nilaway: ## Static nil-safety check (go.uber.org/nilaway) on this module
 	go run go.uber.org/nilaway/cmd/nilaway@$(NILAWAY_VERSION) -include-pkgs=github.com/hachibu/dibs ./...
+
+vuln: ## Known-vulnerability scan (govulncheck); needs network, not part of lint
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 check: lint test ## Lint and test (run before pushing)
