@@ -4,7 +4,6 @@ package cli
 // Minimal, scriptable commands: plain text, no TUI. The pretty stuff lives in `watch`.
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,13 +11,15 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
-	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/hachibu/dibs/internal/config"
 	"github.com/hachibu/dibs/internal/lock"
 )
+
+// pollEvery is how often a waiting caller retries (it wakes sooner if a lease is about to run out).
+const pollEvery = 2 * time.Second
 
 func ctx30() (context.Context, context.CancelFunc) { //nolint:gosec // the caller owns the cancel func
 	return context.WithTimeout(context.Background(), 30*time.Second)
@@ -96,7 +97,7 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 			he   *lock.HeldError
 			fe   *lock.FullError
 			who  string
-			wait = req.Poll
+			wait = pollEvery
 		)
 
 		switch {
@@ -302,86 +303,4 @@ func Init(st lock.Store) int {
 	}
 
 	return 0
-}
-
-// Clean deletes buckets named prefix*, after asking unless yes is set.
-func Clean(st lock.Store, prefix string, force, yes bool) int {
-	ctx, cancel := ctx30()
-	items, err := st.ListBuckets(ctx, prefix)
-
-	cancel()
-
-	if err != nil {
-		return errf("%v", err)
-	}
-
-	if len(items) == 0 {
-		fmt.Printf("no buckets named %s* in %s\n", prefix, st.Region())
-		return 0
-	}
-
-	for _, b := range items {
-		fmt.Printf("  %s  (%s)\n", b.Name, contents(b))
-	}
-
-	if !yes {
-		fmt.Printf("delete %d bucket(s)? [y/N] ", len(items))
-
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			fmt.Println("cancelled, nothing deleted")
-			return 1
-		}
-	}
-
-	code := 0
-
-	for _, b := range items {
-		if b.Objects > 0 && !force {
-			fmt.Printf("skipped %s (not empty, use --force)\n", b.Name)
-
-			code = 1
-
-			continue
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		if b.Objects > 0 {
-			err = st.EmptyBucket(ctx, b.Name)
-		}
-
-		if err == nil {
-			err = st.DeleteBucket(ctx, b.Name)
-		}
-
-		cancel()
-
-		if err != nil {
-			fmt.Printf("failed %s: %v\n", b.Name, err)
-
-			code = 1
-
-			continue
-		}
-
-		fmt.Printf("deleted %s\n", b.Name)
-
-		if b.Name == config.DefaultBucket() && os.Getenv("DIBS_BUCKET") == "" {
-			_ = os.Remove(config.Path()) // the saved default no longer exists
-			_ = os.Remove(config.LegacyPath())
-		}
-	}
-
-	return code
-}
-
-func contents(b lock.BucketInfo) string {
-	switch {
-	case b.Objects == 0:
-		return "empty"
-	case b.More:
-		return fmt.Sprintf("%d+ objects", b.Objects)
-	}
-
-	return fmt.Sprintf("%d objects", b.Objects)
 }

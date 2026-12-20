@@ -121,16 +121,6 @@ func (c *canvas) String() string {
 	return strings.Join(lines, "\n")
 }
 
-// staticLock draws a still padlock (no hop room): used beside result boxes.
-func staticLock(rows []string, col lipgloss.Color, shift int) string {
-	c := newCanvas(canvasW, lockH)
-	for i, r := range rows {
-		c.text(lockX+shift, i, r, col)
-	}
-
-	return c.String()
-}
-
 // --- the animation ---
 
 type particle struct {

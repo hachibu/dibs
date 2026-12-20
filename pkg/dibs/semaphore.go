@@ -21,12 +21,6 @@ func (c *Client) Semaphore(key string, n int, opts ...LockOption) *Semaphore {
 	return &Semaphore{c: c, sem: lock.NewSemaphore(c.st.At(key), n), o: newLockOpts(opts)}
 }
 
-// Key is the semaphore's base key.
-func (s *Semaphore) Key() string { return s.sem.Key() }
-
-// Size is the number of slots.
-func (s *Semaphore) Size() int { return s.sem.Size() }
-
 func (s *Semaphore) try(ctx context.Context, owner string) (lock.Store, error) {
 	n, _, err := s.sem.TryAcquire(ctx, newLock(owner, s.o.ttl))
 	if err != nil {
@@ -76,22 +70,4 @@ func (s *Semaphore) Do(ctx context.Context, fn func(context.Context) error) erro
 	}
 
 	return do(ctx, l, fn)
-}
-
-// Holders lists the slots currently held with a live lease.
-func (s *Semaphore) Holders(ctx context.Context) ([]Holder, error) {
-	held, err := s.sem.Held(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]Holder, 0, len(held))
-
-	for i := range s.sem.Size() {
-		if l, ok := held[i]; ok && !l.Expired() {
-			out = append(out, holderOf(l))
-		}
-	}
-
-	return out, nil
 }

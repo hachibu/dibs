@@ -14,7 +14,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/hachibu/dibs/internal/lock"
 )
@@ -25,13 +24,12 @@ const watchRowTop = 6
 // Locks taken from the dashboard get this lease.
 const watchTTL = 5 * time.Minute
 
-type watchKeys struct{ up, down, open, acquire, release, renew, refresh, help, quit key.Binding }
+type watchKeys struct{ up, down, acquire, release, renew, refresh, help, quit key.Binding }
 
 func newWatchKeys() watchKeys {
 	return watchKeys{
 		up:      key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
 		down:    key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
-		open:    key.NewBinding(key.WithKeys("enter", " "), key.WithHelp("enter", "output")),
 		acquire: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "acquire")),
 		release: key.NewBinding(key.WithKeys("r", "d"), key.WithHelp("r", "release")),
 		renew:   key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "renew lease")),
@@ -42,11 +40,11 @@ func newWatchKeys() watchKeys {
 }
 
 func (k watchKeys) ShortHelp() []key.Binding {
-	return []key.Binding{k.up, k.down, k.open, k.acquire, k.release, k.renew, k.help, k.quit}
+	return []key.Binding{k.up, k.down, k.acquire, k.release, k.renew, k.help, k.quit}
 }
 
 func (k watchKeys) FullHelp() [][]key.Binding {
-	return [][]key.Binding{{k.up, k.down, k.open}, {k.acquire, k.release, k.renew}, {k.refresh, k.help, k.quit}}
+	return [][]key.Binding{{k.up, k.down}, {k.acquire, k.release, k.renew}, {k.refresh, k.help, k.quit}}
 }
 
 type (
@@ -54,10 +52,6 @@ type (
 	entriesMsg   struct {
 		entries []lock.Entry
 		err     error
-	}
-	outputMsg struct {
-		key, text string
-		err       error
 	}
 	actionMsg struct {
 		text     string
@@ -77,8 +71,8 @@ func ctx30() (context.Context, context.CancelFunc) { //nolint:gosec // the calle
 }
 
 // Watch runs the full-screen dashboard until the user quits.
-func Watch(st lock.Store, prefix, owner string, noAnim bool) error {
-	_, err := tea.NewProgram(newWatchModel(st, prefix, owner, noAnim), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+func Watch(st lock.Store, prefix, owner string) error {
+	_, err := tea.NewProgram(newWatchModel(st, prefix, owner), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	return err
 }
 
@@ -90,15 +84,10 @@ func watchTick() tea.Cmd {
 type watchModel struct {
 	st            lock.Store
 	prefix, owner string
-	noAnim        bool
 	entries       []lock.Entry
 	cursor        int
 	owners        map[string]string    // last seen owner per key, to spot handoffs
 	flashes       map[string]time.Time // when each row last changed hands
-	open          string               // key whose shared output is expanded below the table
-	output        string
-	outErr        error
-	outFetching   bool
 	bars          map[string]*smooth
 	sp            spinner.Model
 	tick          int
@@ -120,7 +109,7 @@ type watchModel struct {
 	help          help.Model
 }
 
-func newWatchModel(st lock.Store, prefix, owner string, noAnim bool) watchModel {
+func newWatchModel(st lock.Store, prefix, owner string) watchModel {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(purple)))
 	in := textinput.New()
 	in.Prompt = " acquire › "
@@ -129,7 +118,7 @@ func newWatchModel(st lock.Store, prefix, owner string, noAnim bool) watchModel 
 	in.Width = 40
 
 	return watchModel{
-		st: st, prefix: prefix, owner: owner, noAnim: noAnim,
+		st: st, prefix: prefix, owner: owner,
 		bars: map[string]*smooth{}, owners: map[string]string{}, flashes: map[string]time.Time{},
 		sp: sp, input: in, keys: newWatchKeys(), help: help.New(),
 	}
@@ -156,17 +145,6 @@ func (m watchModel) fetch() tea.Cmd {
 		e, err := m.st.List(ctx, m.prefix)
 
 		return entriesMsg{e, err}
-	}
-}
-
-func (m watchModel) fetchOutput(k string) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := ctx30()
-		defer cancel()
-
-		t, err := m.st.At(k).GetOutput(ctx)
-
-		return outputMsg{k, t, err}
 	}
 }
 
@@ -277,13 +255,6 @@ func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case watchTickMsg:
 		return m.onTick(msg)
-	case outputMsg:
-		m.outFetching = false
-		if msg.key == m.open {
-			m.output, m.outErr = msg.text, msg.err
-		}
-
-		return m, nil
 
 	case entriesMsg:
 		return m.onEntries(msg)
@@ -313,7 +284,7 @@ func (m watchModel) header() string {
 	}
 
 	return "🔒 " + gradientText("dibs watch", float64(m.tick)*0.02, purple, pink, cyan) + " " +
-		dimmed.Render(fmt.Sprintf("s3://%s/%s · you are %s", m.st.Bucket(), m.prefix, m.owner)) + " " + spin
+		dimmed.Render(fmt.Sprintf("s3://%s/%s", m.st.Bucket(), m.prefix)) + " " + spin
 }
 
 func (m watchModel) View() string {
@@ -358,7 +329,7 @@ func (m watchModel) table() string {
 			marker = lipgloss.NewStyle().Foreground(pink).Bold(true).Render("▶")
 		}
 
-		if !m.noAnim && flashLevel(m.flashes[e.Key], flashFor) > 0 {
+		if flashLevel(m.flashes[e.Key], flashFor) > 0 {
 			marker = lipgloss.NewStyle().Foreground(flashHi).Bold(true).Render("✦")
 		}
 
@@ -377,7 +348,7 @@ func (m watchModel) table() string {
 				frac = b.pos // eased value once it has started moving
 			}
 
-			lease = leaseBar(frac, 16, m.tick, !m.noAnim && !l.Expired()) + " " + label
+			lease = leaseBar(frac, 16, m.tick, !l.Expired()) + " " + label
 		}
 
 		owner := l.Owner
@@ -410,48 +381,6 @@ func (m watchModel) table() string {
 		}).Render())
 }
 
-// outputPanel shows the tail of what the selected lock's holder is printing.
-func (m watchModel) outputPanel() string {
-	w := m.width
-	if w < 40 {
-		w = 80
-	}
-
-	inner := w - 8
-
-	rows := 8
-	if m.height > 0 { // table, header and footer take len+10 rows; the box adds a title and a border
-		rows = clampInt(m.height-len(m.entries)-14, 3, 40)
-	}
-
-	var lines []string
-
-	switch {
-	case m.outErr != nil:
-		lines = []string{lipgloss.NewStyle().Foreground(red).Render("✗ " + m.outErr.Error())}
-	case m.output == "":
-		lines = []string{dimmed.Render("no output shared. The holder needs to use: dibs run --share -- COMMAND")}
-	default:
-		text := ansi.Strip(strings.ReplaceAll(m.output, "\r\n", "\n"))
-		for ln := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
-			if i := strings.LastIndex(ln, "\r"); i >= 0 {
-				ln = ln[i+1:] // progress bars redraw the same line
-			}
-
-			lines = append(lines, ansi.Truncate(ln, inner, "…"))
-		}
-
-		if len(lines) > rows { // keep the command line, then the newest output
-			lines = append([]string{lines[0], dimmed.Render("…")}, lines[len(lines)-rows+2:]...)
-		}
-	}
-
-	title := lipgloss.NewStyle().Bold(true).Foreground(pink).Render(m.open) + dimmed.Render("  live output · enter closes")
-
-	return lipgloss.NewStyle().MarginLeft(1).Border(lipgloss.RoundedBorder()).BorderForeground(purple).
-		Padding(0, 1).Width(w - 4).Render(title + "\n" + strings.Join(lines, "\n"))
-}
-
 func (m watchModel) onTick(_ watchTickMsg) (tea.Model, tea.Cmd) {
 	m.tick++
 	for i := range m.entries {
@@ -464,10 +393,6 @@ func (m watchModel) onTick(_ watchTickMsg) (tea.Model, tea.Cmd) {
 		m.fetching, m.lastFetch = true, time.Now()
 
 		cmds = append(cmds, m.fetch())
-		if m.open != "" && !m.outFetching {
-			m.outFetching = true
-			cmds = append(cmds, m.fetchOutput(m.open))
-		}
 	}
 
 	if m.flash != "" && time.Since(m.flashAt) > 5*time.Second {
@@ -490,10 +415,6 @@ func (m watchModel) onEntries(msg entriesMsg) (tea.Model, tea.Cmd) {
 	m.noteHandoffs(first)
 
 	m.cursor = clampInt(m.cursor, 0, max(len(m.entries)-1, 0))
-	if _, ok := m.find(m.open); !ok {
-		m.open, m.output = "", "" // the lock was released: close its panel
-	}
-
 	for i, e := range m.entries { // keep the cursor on the same lock when the list shifts
 		if sel.Key != "" && e.Key == sel.Key {
 			m.cursor = i
@@ -513,7 +434,7 @@ func (m watchModel) onAction(msg actionMsg) (tea.Model, tea.Cmd) {
 
 	m.setFlash(text, isErr)
 
-	if msg.kind != "" && !m.noAnim {
+	if msg.kind != "" {
 		m.anim, m.caption, m.captionErr = newAnim(msg.kind, msg.confetti), text, isErr
 		return m, animTick()
 	}
@@ -606,8 +527,6 @@ func (m watchModel) normalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.move(-1)
 	case key.Matches(msg, m.keys.down):
 		m.move(1)
-	case key.Matches(msg, m.keys.open):
-		return m.toggleOutput()
 	case key.Matches(msg, m.keys.refresh):
 		m.lastFetch = time.Time{}
 	case key.Matches(msg, m.keys.help):
@@ -627,24 +546,6 @@ func (m watchModel) normalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
-}
-
-// toggleOutput opens the selected lock's shared output, or closes it if already open.
-func (m watchModel) toggleOutput() (tea.Model, tea.Cmd) {
-	e, ok := m.selected()
-	if !ok {
-		return m, nil
-	}
-
-	if m.open == e.Key {
-		m.open, m.output = "", ""
-
-		return m, nil
-	}
-
-	m.open, m.output, m.outErr, m.outFetching = e.Key, "", nil, true
-
-	return m, m.fetchOutput(e.Key)
 }
 
 // renewSelected renews the selected lock if it is yours.
@@ -669,7 +570,7 @@ func (m watchModel) renewSelected() (tea.Model, tea.Cmd) {
 	})
 }
 
-// writeContent draws the table (with its output panel), or the empty/loading/error state.
+// writeContent draws the table, or the empty/loading/error state.
 func (m watchModel) writeContent(b *strings.Builder) {
 	switch {
 	case m.err != nil:
@@ -677,10 +578,7 @@ func (m watchModel) writeContent(b *strings.Builder) {
 	case !m.loaded:
 		b.WriteString(" " + m.sp.View() + " loading…\n")
 	case len(m.entries) == 0:
-		art := staticLock(lockClosed, dim, 0)
-		if !m.noAnim {
-			art = glimmerLock(lockClosed, dim, m.tick)
-		}
+		art := glimmerLock(lockClosed, dim, m.tick)
 
 		msg := lipgloss.NewStyle().Foreground(green).Bold(true).Render("○ No locks") + "\n" +
 			dimmed.Render(strings.Repeat("z ", 3)+" everything is unlocked.") + "\n\n" +
@@ -688,10 +586,6 @@ func (m watchModel) writeContent(b *strings.Builder) {
 		b.WriteString(lipgloss.NewStyle().MarginLeft(1).Render(lipgloss.JoinHorizontal(lipgloss.Center, art, "  ", msg)) + "\n")
 	default:
 		b.WriteString(m.table() + "\n")
-
-		if m.open != "" {
-			b.WriteString(m.outputPanel() + "\n")
-		}
 	}
 }
 
@@ -739,7 +633,7 @@ func (m watchModel) noteHandoffs(first bool) {
 }
 
 func (m watchModel) flashing(row int) bool {
-	if m.noAnim || row < 0 || row >= len(m.entries) {
+	if row < 0 || row >= len(m.entries) {
 		return false
 	}
 

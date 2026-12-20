@@ -27,7 +27,7 @@ func ExampleMutex_Do() { //nolint:testableexamples // needs a real bucket
 	}
 }
 
-func ExampleMutex_TryLock() { //nolint:testableexamples // needs a real bucket
+func ExampleMutex_TryAcquire() { //nolint:testableexamples // needs a real bucket
 	ctx := context.Background()
 
 	c, err := dibs.NewFromEnv(ctx)
@@ -35,10 +35,10 @@ func ExampleMutex_TryLock() { //nolint:testableexamples // needs a real bucket
 		log.Fatal(err)
 	}
 
-	lease, err := c.Mutex("locks/deploy", dibs.WithTTL(5*time.Minute)).TryLock(ctx)
+	lease, err := c.Mutex("locks/deploy", dibs.WithTTL(5*time.Minute)).TryAcquire(ctx)
 
 	if held, ok := errors.AsType[*dibs.HeldError](err); ok {
-		fmt.Println("deploy in progress by", held.Holders[0].Owner)
+		fmt.Println("deploy in progress by", held.Owners[0])
 		return
 	}
 

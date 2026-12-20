@@ -73,7 +73,7 @@ c, err := dibs.NewFromEnv(ctx) // usual AWS credentials; bucket from DIBS_BUCKET
 err = c.Mutex("locks/migrate").Do(ctx, migrate)
 
 // Or hold it yourself.
-lease, err := c.Mutex("locks/deploy", dibs.WithTTL(time.Minute)).TryLock(ctx) // ErrHeld if taken
+lease, err := c.Mutex("locks/deploy", dibs.WithTTL(time.Minute)).TryAcquire(ctx) // ErrHeld if taken
 defer lease.Release(ctx)
 
 // Up to 4 at a time.

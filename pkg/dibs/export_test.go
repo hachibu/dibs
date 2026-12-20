@@ -19,3 +19,6 @@ func StealForTest(ctx context.Context, c *Client, key string) error {
 
 	return err
 }
+
+// SetPollForTest makes waiters retry more often than the default 2s.
+func SetPollForTest(c *Client, d time.Duration) { c.poll = d }

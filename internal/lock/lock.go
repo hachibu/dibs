@@ -6,10 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -166,49 +164,8 @@ func (s Store) Release(ctx context.Context, owner string, force bool) (*Lock, er
 	}
 
 	_, err = s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &s.key, IfMatch: &etag})
-	if err == nil {
-		s.DeleteOutput(ctx) // best effort: the shared output goes away with the lock
-	}
 
 	return cur, err
-}
-
-// outPrefix keeps shared output apart from the locks themselves.
-const outPrefix = "out/"
-
-func (s Store) outKey() string { return outPrefix + s.key }
-
-// PutOutput publishes text (the holder's recent output) next to the lock.
-func (s Store) PutOutput(ctx context.Context, text string) error {
-	_, err := s.c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &s.bucket, Key: aws.String(s.outKey()),
-		Body: strings.NewReader(text), ContentType: aws.String("text/plain; charset=utf-8"),
-	})
-
-	return err
-}
-
-// GetOutput returns the shared output, or "" if the holder isn't sharing.
-func (s Store) GetOutput(ctx context.Context) (string, error) {
-	got, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: aws.String(s.outKey())})
-	if err != nil {
-		if IsCode(err, "NoSuchKey") {
-			return "", nil
-		}
-
-		return "", err
-	}
-
-	defer func() { _ = got.Body.Close() }()
-
-	b, err := io.ReadAll(io.LimitReader(got.Body, 1<<20))
-
-	return string(b), err
-}
-
-// DeleteOutput removes the shared output, ignoring errors.
-func (s Store) DeleteOutput(ctx context.Context) {
-	_, _ = s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: aws.String(s.outKey())})
 }
 
 // IsCode reports whether err is an AWS API error with one of the given codes.
@@ -256,9 +213,6 @@ func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 
 		for _, o := range page.Contents {
 			k := aws.ToString(o.Key)
-			if strings.HasPrefix(k, outPrefix) {
-				continue // shared output, not a lock
-			}
 
 			l, _, err := Store{c: s.c, bucket: s.bucket, key: k}.Get(ctx)
 			if errors.Is(err, ErrNotHeld) {
@@ -305,80 +259,6 @@ func (s Store) Renew(ctx context.Context, owner string, ttl time.Duration, force
 	}
 
 	return &n, nil
-}
-
-// BucketInfo describes one candidate bucket for cleanup.
-type BucketInfo struct {
-	Name    string
-	Objects int  // versions + delete markers seen (capped at 1000)
-	More    bool // true if there are more than we counted
-}
-
-// ListBuckets returns this region's buckets whose names start with prefix.
-func (s Store) ListBuckets(ctx context.Context, prefix string) ([]BucketInfo, error) {
-	var (
-		out []BucketInfo
-		tok *string
-	)
-
-	for {
-		r, err := s.c.ListBuckets(ctx, &s3.ListBucketsInput{BucketRegion: &s.region, Prefix: &prefix, ContinuationToken: tok})
-		if err != nil {
-			return nil, err
-		}
-
-		for _, b := range r.Buckets {
-			name := aws.ToString(b.Name)
-			if !strings.HasPrefix(name, prefix) {
-				continue
-			}
-
-			v, err := s.c.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: &name, MaxKeys: aws.Int32(1000)})
-			if err != nil {
-				return nil, fmt.Errorf("inspect %s: %w", name, err)
-			}
-
-			out = append(out, BucketInfo{name, len(v.Versions) + len(v.DeleteMarkers), aws.ToBool(v.IsTruncated)})
-		}
-
-		if tok = r.ContinuationToken; tok == nil {
-			return out, nil
-		}
-	}
-}
-
-// EmptyBucket permanently deletes every object version and delete marker.
-func (s Store) EmptyBucket(ctx context.Context, name string) error {
-	for {
-		v, err := s.c.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: &name, MaxKeys: aws.Int32(1000)})
-		if err != nil {
-			return err
-		}
-
-		var ids []types.ObjectIdentifier
-		for _, o := range v.Versions {
-			ids = append(ids, types.ObjectIdentifier{Key: o.Key, VersionId: o.VersionId})
-		}
-
-		for _, o := range v.DeleteMarkers {
-			ids = append(ids, types.ObjectIdentifier{Key: o.Key, VersionId: o.VersionId})
-		}
-
-		if len(ids) == 0 {
-			return nil
-		}
-
-		del := &s3.DeleteObjectsInput{Bucket: &name, Delete: &types.Delete{Objects: ids, Quiet: aws.Bool(true)}}
-		if _, err := s.c.DeleteObjects(ctx, del); err != nil {
-			return err
-		}
-	}
-}
-
-// DeleteBucket deletes an empty bucket.
-func (s Store) DeleteBucket(ctx context.Context, name string) error {
-	_, err := s.c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: &name})
-	return err
 }
 
 // At returns a Store pointed at a different lock key in the same bucket.

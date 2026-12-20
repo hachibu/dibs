@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -29,40 +30,46 @@ func newClient(t *testing.T) *dibs.Client {
 		Credentials:  aws.AnonymousCredentials{},
 	})
 
-	return dibs.New(c, "test", dibs.WithPollInterval(50*time.Millisecond))
+	cl := dibs.New(c, "test", dibs.WithOwner("tester"))
+	dibs.SetPollForTest(cl, 50*time.Millisecond)
+
+	return cl
 }
 
 func TestMutexIsExclusive(t *testing.T) {
 	ctx := t.Context()
 	c := newClient(t)
 
-	a, err := c.Mutex("locks/m").TryLock(ctx)
+	a, err := c.Mutex("locks/m").TryAcquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = c.Mutex("locks/m").TryLock(ctx)
+	_, err = c.Mutex("locks/m").TryAcquire(ctx)
 
 	var he *dibs.HeldError
-	if !errors.Is(err, dibs.ErrHeld) || !errors.As(err, &he) || he.Holders[0].Owner != a.Owner() {
-		t.Fatalf("second TryLock: %v, want HeldError naming %s", err, a.Owner())
+	if !errors.Is(err, dibs.ErrHeld) || !errors.As(err, &he) || len(he.Owners) != 1 || !strings.HasPrefix(he.Owners[0], "tester") {
+		t.Fatalf("second TryAcquire: %v, want a HeldError naming the first holder", err)
 	}
 
-	if err := a.Release(ctx); err != nil {
+	if err = a.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	if h, err := c.Mutex("locks/m").Holder(ctx); err != nil || h != nil {
-		t.Fatalf("after release: holder=%v err=%v, want free", h, err)
+	b, err := c.Mutex("locks/m").TryAcquire(ctx)
+	if err != nil {
+		t.Fatalf("after release: %v, want the lock to be free", err)
 	}
+
+	_ = b.Release(ctx)
 }
 
-func TestLockWaitsForRelease(t *testing.T) {
+func TestAcquireWaitsForRelease(t *testing.T) {
 	ctx := t.Context()
 	c := newClient(t)
 	m := c.Mutex("locks/m")
 
-	a, err := m.Lock(ctx)
+	a, err := m.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +82,7 @@ func TestLockWaitsForRelease(t *testing.T) {
 
 	start := time.Now()
 
-	b, err := m.Lock(ctx)
+	b, err := m.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +97,7 @@ func TestLockWaitsForRelease(t *testing.T) {
 func TestLockHonorsContext(t *testing.T) {
 	c := newClient(t)
 
-	a, err := c.Mutex("locks/m").Lock(t.Context())
+	a, err := c.Mutex("locks/m").Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +107,7 @@ func TestLockHonorsContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 
-	if _, err := c.Mutex("locks/m").Lock(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := c.Mutex("locks/m").Acquire(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("got %v, want DeadlineExceeded", err)
 	}
 }
@@ -110,14 +117,14 @@ func TestLeaseIsRenewedWhileHeld(t *testing.T) {
 	c := newClient(t)
 	m := c.Mutex("locks/m", dibs.WithTTL(time.Second))
 
-	a, err := m.Lock(ctx)
+	a, err := m.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	time.Sleep(2500 * time.Millisecond) // 2.5 TTLs: only renewal keeps it alive
 
-	if _, err := m.TryLock(ctx); !errors.Is(err, dibs.ErrHeld) {
+	if _, err := m.TryAcquire(ctx); !errors.Is(err, dibs.ErrHeld) {
 		t.Fatalf("lock was lost despite renewal: %v", err)
 	}
 

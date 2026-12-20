@@ -41,7 +41,7 @@ func buildVersion() string {
 
 const usage = `usage: dibs <acquire|release|status|renew> KEY [flags]
        dibs run KEY [flags] -- COMMAND [ARGS...]
-       dibs <list|watch|init|clean|version> [flags]
+       dibs <list|watch|init|version> [flags]
 
 KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
 
@@ -50,15 +50,11 @@ KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
   --ttl D       acquire/renew: lease length, e.g. 5m; an expired lock can be taken over
   --wait        acquire: keep retrying until the lock is free
   --timeout D   acquire --wait: give up after this long
-  --poll D      acquire --wait: retry interval (default 2s)
   --force       release/renew: act on a lock owned by someone else
-  -p PREFIX     list/watch: key prefix (default locks/); clean: bucket-name prefix (default dibs-)
-  --yes         clean: skip the confirmation prompt
+  -p PREFIX     list/watch: key prefix (default locks/)
   --slots N, -n N
                 acquire/run/release/renew/status: treat the key as a semaphore
                 with N slots, so up to N holders at once
-  --share       run: publish the command and its recent output so watch can show it
-  --no-anim     watch: skip the animations
 
 acquire  take the lock (exit 1 if held)       release  drop it
 run      acquire, run COMMAND, release; exits with COMMAND's exit code. The lease
@@ -66,12 +62,9 @@ run      acquire, run COMMAND, release; exits with COMMAND's exit code. The leas
 status   exit 0 if free, 1 if held (--slots: if any slot is free)
 list     show all locks under -p
 renew    restart the lease                    init     create the bucket and save it as default
-clean    delete buckets named PREFIX* (non-empty ones are skipped unless --force)
 watch    live full-screen dashboard: select with arrows or mouse, a acquire, r release, n renew
 
 version  print the version (also --version)
-
-aliases: create=acquire  get=status  update=renew  delete,rm=release  ls=list
 `
 
 func exitf(code int, format string, a ...any) {
@@ -80,18 +73,13 @@ func exitf(code int, format string, a ...any) {
 }
 
 const (
-	cmdInit  = "init"
-	cmdClean = "clean"
-	cmdRun   = "run"
+	cmdInit = "init"
+	cmdRun  = "run"
 )
-
-var aliases = map[string]string{
-	"create": "acquire", "get": "status", "update": "renew", "delete": "release", "rm": "release", "ls": "list",
-}
 
 var commands = map[string]bool{
 	"acquire": true, "release": true, cmdRun: true, "status": true, "list": true,
-	"renew": true, cmdInit: true, cmdClean: true, "watch": true,
+	"renew": true, cmdInit: true, "watch": true,
 }
 
 // takesKey lists the commands whose first argument is the lock key.
@@ -154,20 +142,15 @@ func parseOperands(cmd string, fs *flag.FlagSet, c *settings, args []string) []s
 type settings struct {
 	opts        cli.Options
 	bucket, key string
-	yes, noAnim bool
-	explicit    map[string]bool // flags the user actually passed
 }
 
-// commandName returns the canonical command, handling aliases and --version.
+// commandName returns the command name, handling --version.
 func commandName(args []string) string {
 	if len(args) < 2 {
 		exitf(2, "%s", usage)
 	}
 
 	name := args[1]
-	if a := aliases[name]; a != "" {
-		name = a
-	}
 
 	if name == "version" || name == "--version" || name == "-v" {
 		_, _ = fmt.Fprintln(os.Stdout, "dibs", buildVersion())
@@ -192,11 +175,7 @@ func parseArgs(cmd string, args []string) settings {
 	fs.DurationVar(&c.opts.TTL, "ttl", 0, "")
 	fs.BoolVar(&c.opts.Wait, "wait", false, "")
 	fs.DurationVar(&c.opts.Timeout, "timeout", 0, "")
-	fs.DurationVar(&c.opts.Poll, "poll", 2*time.Second, "")
 	fs.StringVar(&c.opts.Prefix, "p", "locks/", "")
-	fs.BoolVar(&c.yes, "yes", false, "")
-	fs.BoolVar(&c.noAnim, "no-anim", false, "")
-	fs.BoolVar(&c.opts.Share, "share", false, "")
 	fs.BoolVar(&c.opts.Force, "force", false, "")
 	fs.IntVar(&c.opts.Slots, "slots", 0, "")
 	fs.IntVar(&c.opts.Slots, "n", 0, "") // short for --slots
@@ -204,10 +183,6 @@ func parseArgs(cmd string, args []string) settings {
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	rest := parseOperands(cmd, fs, &c, args)
-
-	c.explicit = map[string]bool{}
-
-	fs.Visit(func(f *flag.Flag) { c.explicit[f.Name] = true })
 
 	if c.opts.Slots < 0 {
 		exitf(2, "--slots (-n) must be positive\n")
@@ -231,7 +206,7 @@ func parseArgs(cmd string, args []string) settings {
 	}
 
 	switch {
-	case c.bucket == "" && cmd != cmdInit && cmd != cmdClean:
+	case c.bucket == "" && cmd != cmdInit:
 		exitf(2, "bucket required (-b, DIBS_BUCKET, or run `dibs init`)\n\n%s", usage)
 	case c.bucket == "" && cmd == cmdInit:
 		var r [4]byte
@@ -311,19 +286,8 @@ func dispatch(cmd string, st lock.Store, c settings) int {
 		return cli.Renew(st, c.opts)
 	case cmdInit:
 		return cli.Init(st)
-	case cmdClean:
-		prefix := "dibs-"
-		if c.explicit["p"] {
-			prefix = c.opts.Prefix
-		}
-
-		if prefix == "" {
-			exitf(2, "refusing to clean with an empty prefix\n")
-		}
-
-		return cli.Clean(st, prefix, c.opts.Force, c.yes)
 	case "watch":
-		err := tui.Watch(st, c.opts.Prefix, c.opts.Owner, c.noAnim)
+		err := tui.Watch(st, c.opts.Prefix, c.opts.Owner)
 		if err != nil {
 			exitf(1, "%v\n", err)
 		}

@@ -38,12 +38,6 @@ func newLease(ctx context.Context, st lock.Store, owner string, ttl time.Duratio
 	return l
 }
 
-// Key is the S3 key held: the lock's own key, or KEY/slot-N for a semaphore.
-func (l *Lease) Key() string { return l.st.Key() }
-
-// Owner is the owner string recorded in the lock.
-func (l *Lease) Owner() string { return l.owner }
-
 // Lost is closed if the lease is lost before Release: renewals failed for a
 // whole TTL, or someone took the lock over. Stop the protected work when it
 // closes. Do does this for you by cancelling its context.
@@ -183,21 +177,19 @@ func heldErr(key string, err error) error {
 
 	switch {
 	case errors.As(err, &he):
-		h := holderOf(he.Holder)
-
 		var after time.Duration
-		if h.TTL > 0 {
+		if he.Holder.TTL() > 0 {
 			after = max(he.Holder.Remaining(), 0)
 		}
 
-		return &HeldError{Key: key, Holders: []Holder{h}, RetryAfter: after}
+		return &HeldError{Key: key, Owners: []string{he.Holder.Owner}, RetryAfter: after}
 	case errors.As(err, &fe):
-		hs := make([]Holder, len(fe.Holders))
+		owners := make([]string, len(fe.Holders))
 		for i, h := range fe.Holders {
-			hs[i] = holderOf(h)
+			owners[i] = h.Owner
 		}
 
-		return &HeldError{Key: key, Holders: hs, RetryAfter: fe.NextFree()}
+		return &HeldError{Key: key, Owners: owners, RetryAfter: fe.NextFree()}
 	}
 
 	return err

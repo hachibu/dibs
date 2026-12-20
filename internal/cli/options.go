@@ -8,10 +8,8 @@ type Options struct {
 	TTL     time.Duration
 	Wait    bool
 	Timeout time.Duration
-	Poll    time.Duration
 	Force   bool
 	Prefix  string
-	Share   bool     // run: publish the command and its recent output for `watch`
 	Argv    []string // run: the command
 	Slots   int      // > 0: treat the key as a semaphore with this many slots
 }

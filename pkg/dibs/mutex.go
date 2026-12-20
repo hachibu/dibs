@@ -20,9 +20,6 @@ func (c *Client) Mutex(key string, opts ...LockOption) *Mutex {
 	return &Mutex{c: c, st: c.st.At(key), o: newLockOpts(opts)}
 }
 
-// Key is the lock's S3 key.
-func (m *Mutex) Key() string { return m.st.Key() }
-
 func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
 	_, err := m.st.TryAcquire(ctx, newLock(owner, m.o.ttl))
 	if err != nil {
@@ -32,9 +29,9 @@ func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
 	return m.st, nil
 }
 
-// TryLock takes the lock if it's free (or its lease has expired). If not, it
+// TryAcquire takes the lock if it's free (or its lease has expired). If not, it
 // returns a *HeldError, which matches ErrHeld.
-func (m *Mutex) TryLock(ctx context.Context) (*Lease, error) {
+func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 	owner := m.c.leaseOwner()
 
 	for {
@@ -51,8 +48,8 @@ func (m *Mutex) TryLock(ctx context.Context) (*Lease, error) {
 	}
 }
 
-// Lock waits until it gets the lock or ctx ends.
-func (m *Mutex) Lock(ctx context.Context) (*Lease, error) {
+// Acquire waits until it gets the lock or ctx ends.
+func (m *Mutex) Acquire(ctx context.Context) (*Lease, error) {
 	owner := m.c.leaseOwner()
 
 	st, err := waitFor(ctx, m.c.poll, func(ctx context.Context) (lock.Store, error) { return m.try(ctx, owner) })
@@ -66,26 +63,10 @@ func (m *Mutex) Lock(ctx context.Context) (*Lease, error) {
 // Do waits for the lock, runs fn, and releases. fn's context is cancelled
 // (with cause ErrLeaseLost) if the lease is lost while it runs.
 func (m *Mutex) Do(ctx context.Context, fn func(context.Context) error) error {
-	l, err := m.Lock(ctx)
+	l, err := m.Acquire(ctx)
 	if err != nil {
 		return err
 	}
 
 	return do(ctx, l, fn)
-}
-
-// Holder reports who holds the lock, or nil if it's free.
-func (m *Mutex) Holder(ctx context.Context) (*Holder, error) {
-	l, _, err := m.st.Get(ctx)
-	if errors.Is(err, lock.ErrNotHeld) {
-		return nil, nil //nolint:nilnil // nil, nil means free
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	h := holderOf(*l)
-
-	return &h, nil
 }
