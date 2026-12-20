@@ -28,6 +28,12 @@ repos:
         language: system
         types: [go]
         pass_filenames: false
+      - id: actionlint
+        name: actionlint (GitHub Actions workflows, see make actionlint)
+        entry: make actionlint
+        language: system
+        files: ^\.github/workflows/
+        pass_filenames: false
       - id: make-test
         name: make test (unit, race, model, fuzz seeds, contract on fake)
         entry: make test
