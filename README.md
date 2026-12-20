@@ -11,6 +11,23 @@ Three agents, one shared dev database, zero manners: they trample each other's t
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
+### Rate limiting
+
+Three crawlers, one website that allows 2 requests per second. With no limit they stampede it and
+most requests get a 429. Give them a shared `dibs` rate limit (`crawler -rate 2/1s`) and the site
+sees a steady 2 per second, no matter how many crawlers are running or where. The code is in
+[`examples/crawler`](examples/crawler/main.go), and there's more on rate limits [below](#more-than-one-semaphores-and-rate-limits).
+
+![Three crawlers hit one site: without a limit most requests get a 429, with a shared dibs rate limit the site sees a steady 2 per second](demo/crawler/crawler.gif)
+
+### One lock per board
+
+Four agents flash programs to three RISC-V boards. Flashing blind, they overwrite each other's
+firmware and the tests fail. Give each board its own lock (`dibs run -k boards/riscv-N -- ./flash.sh`)
+and each agent flashes a board nobody else is using. The fourth waits for the first one to be freed.
+
+![Four agents share three boards: without locks they flash over each other, with one lock per board each gets its own](demo/boards/boards.gif)
+
 ## Install
 
 ```sh
@@ -60,10 +77,12 @@ believe it holds the lock. For anything critical, also have the protected resour
 dibs is also a Go package, so a program can take locks itself instead of going through the CLI:
 
 ```sh
-go get github.com/hachibu/dibs
+go get github.com/hachibu/dibs/pkg/dibs
 ```
 
 ```go
+import "github.com/hachibu/dibs/pkg/dibs"
+
 c, err := dibs.NewFromEnv(ctx) // usual AWS credentials; bucket from DIBS_BUCKET or `dibs init`
 
 // One at a time, anywhere. ctx is cancelled if the lease is lost.
