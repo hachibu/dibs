@@ -1,6 +1,6 @@
-// Package clockfake is a manually advanced clock for tests that would
+// Package clocktest is a manually advanced clock for tests that would
 // otherwise sleep to let a lease expire.
-package clockfake
+package clocktest
 
 import (
 	"sync"

@@ -41,8 +41,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
-	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/internal/lock"
+	"github.com/hachibu/dibs/internal/s3test"
 )
 
 var bucketFlag = flag.String(
@@ -75,7 +75,7 @@ func newContractEnv(t *testing.T) contractEnv {
 	)
 
 	if bucket == "" {
-		srv := httptest.NewServer(fakes3.New())
+		srv := httptest.NewServer(s3test.NewServer())
 		t.Cleanup(srv.Close)
 
 		t.Logf("contract test against: in-memory fake")

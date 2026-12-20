@@ -13,15 +13,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs/internal/clockfake"
-	"github.com/hachibu/dibs/internal/fakes3"
+	"github.com/hachibu/dibs/internal/clocktest"
+	"github.com/hachibu/dibs/internal/s3test"
 	"github.com/hachibu/dibs/pkg/dibs"
 )
 
 func newClient(t *testing.T) *dibs.Client {
 	t.Helper()
 
-	srv := httptest.NewServer(fakes3.New())
+	srv := httptest.NewServer(s3test.NewServer())
 	t.Cleanup(srv.Close)
 
 	c := s3.New(s3.Options{
@@ -244,11 +244,11 @@ func TestLeaseSlot(t *testing.T) {
 // newClockClient is newClient with a fake clock, so a lease can be expired by
 // advancing the clock. Leases use a one hour TTL so the real-time renewal
 // ticker (TTL/3) never fires during the test.
-func newClockClient(t *testing.T) (*dibs.Client, *clockfake.Clock) {
+func newClockClient(t *testing.T) (*dibs.Client, *clocktest.Clock) {
 	t.Helper()
 
 	c := newClient(t)
-	clk := clockfake.New()
+	clk := clocktest.New()
 	dibs.SetClockForTest(c, clk.Now)
 
 	return c, clk
