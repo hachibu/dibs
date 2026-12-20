@@ -242,8 +242,8 @@ func TestLeaseSlot(t *testing.T) {
 }
 
 // newClockClient is newClient with a fake clock, so a lease can be expired by
-// advancing the clock. Leases use a one hour TTL so the real-time renewal
-// ticker (TTL/3) never fires during the test.
+// advancing the clock. Its leases never renew (see SetClockForTest), like a
+// holder that has crashed.
 func newClockClient(t *testing.T) (*dibs.Client, *clocktest.Clock) {
 	t.Helper()
 
@@ -270,7 +270,7 @@ func TestExpiredLeaseIsTakenOver(t *testing.T) {
 
 	var he *dibs.HeldError
 	if !errors.As(err, &he) || he.RetryAfter != 30*time.Minute {
-		t.Fatalf("half way: %v, want held with RetryAfter 30m", err)
+		t.Fatalf("half way: %v %+v, want held with RetryAfter 30m", err, he)
 	}
 
 	clk.Advance(31 * time.Minute)

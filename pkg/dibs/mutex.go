@@ -26,7 +26,7 @@ func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 	owner := m.c.leaseOwner()
 
 	for {
-		st, err := m.try(ctx, owner)
+		g, err := m.try(ctx, owner)
 		if errors.Is(err, lock.ErrRace) {
 			continue
 		}
@@ -35,7 +35,7 @@ func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 			return nil, err
 		}
 
-		return newLease(ctx, st, owner, m.o.ttl, -1), nil
+		return newLease(ctx, g), nil
 	}
 }
 
@@ -43,16 +43,16 @@ func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 func (m *Mutex) Acquire(ctx context.Context) (*Lease, error) {
 	owner := m.c.leaseOwner()
 
-	st, err := waitFor(
+	g, err := waitFor(
 		ctx,
 		m.c.poll,
-		func(ctx context.Context) (lock.Store, error) { return m.try(ctx, owner) },
+		func(ctx context.Context) (grant, error) { return m.try(ctx, owner) },
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	return newLease(ctx, st, owner, m.o.ttl, -1), nil
+	return newLease(ctx, g), nil
 }
 
 // Do waits for the lock, runs fn, and releases. fn's context is cancelled
@@ -66,11 +66,11 @@ func (m *Mutex) Do(ctx context.Context, fn func(context.Context) error) error {
 	return do(ctx, l, fn)
 }
 
-func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
-	_, err := m.st.TryAcquire(ctx, newLock(m.st.Now(), owner, m.o.ttl))
-	if err != nil {
-		return lock.Store{}, heldErr(m.st.Key(), m.st.Now(), err)
+func (m *Mutex) try(ctx context.Context, owner string) (grant, error) {
+	l := newLock(m.st.Now(), owner, m.o.ttl)
+	if _, err := m.st.TryAcquire(ctx, l); err != nil {
+		return grant{}, heldErr(m.st.Key(), m.st.Now(), err)
 	}
 
-	return m.st, nil
+	return grant{st: m.st, lock: l, slot: -1}, nil
 }
