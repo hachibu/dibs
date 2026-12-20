@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lays out the concurrency-limit demo in tmux: a site that handles 2 requests at once and the dibs dashboard on top, three
-# crawlers below. Used by crawler.tape; needs tmux and go. Starts the in-memory fake S3 from examples/fakes3
+# crawlers below. Used by crawler.tape; needs tmux and go. Starts the in-memory fake S3 from demo/fakes3
 # (no AWS account needed) and gives the demo its own ~/.dibs/config.json.
 S=crawler
 tmux kill-session -t "$S" 2>/dev/null
@@ -12,7 +12,7 @@ mkdir -p "$DEMO_DIR"
 go build -o "$DEMO_DIR/crawler" ./examples/crawler || exit 1
 go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
-go build -o "$DEMO_DIR/fakes3" ./examples/fakes3 || exit 1
+go build -o "$DEMO_DIR/fakes3" ./demo/fakes3 || exit 1
 "$DEMO_DIR/fakes3" >/dev/null 2>&1 &
 fakes3_pid=$!
 trap 'kill $fakes3_pid' EXIT

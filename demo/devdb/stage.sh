@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lays out the dev-database demo in tmux: the dibs dashboard on top, three agents below.
-# Used by devdb.tape; needs tmux, go and sqlite3. Starts the in-memory fake S3 from examples/fakes3
+# Used by devdb.tape; needs tmux, go and sqlite3. Starts the in-memory fake S3 from demo/fakes3
 # (no AWS account needed) and gives the demo its own ~/.dibs/config.json.
 S=devdb
 tmux kill-session -t "$S" 2>/dev/null
@@ -13,7 +13,7 @@ DEMO_DB="$DEMO_DIR/dev.db"
 
 go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
-go build -o "$DEMO_DIR/fakes3" ./examples/fakes3 || exit 1
+go build -o "$DEMO_DIR/fakes3" ./demo/fakes3 || exit 1
 "$DEMO_DIR/fakes3" >/dev/null 2>&1 &
 fakes3_pid=$!
 trap 'kill $fakes3_pid' EXIT

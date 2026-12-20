@@ -122,7 +122,7 @@ func run() error {
 }
 
 var (
-	errNoBucket = errors.New("need a bucket: -b, or run `dibs init` first (or start ./examples/fakes3, see its doc comment)")
+	errNoBucket = errors.New("need a bucket: -b, or run `dibs init` first (or start ./demo/fakes3, see its doc comment)")
 	errSlots    = errors.New("-slots must be at least 1")
 )
 
