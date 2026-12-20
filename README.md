@@ -6,21 +6,7 @@ caller can create it.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
-Three agents are each building a feature, and each one runs the project's tests before it finishes.
-The tests use a single shared dev database: they reset it, add some test data, then check the data is
-still there.
-
-Run at the same time, one agent's reset wipes out another's data. Its tests fail even though its code
-is fine, and the agent wastes time hunting a bug that isn't there. That's the first half of the demo.
-
-In the second half the same agents run the same tests through dibs:
-
-```sh
-dibs run -k locks/devdb -- ./test.sh
-```
-
-Only one agent holds the `locks/devdb` lock at a time, and the others wait their turn, so every run
-passes.
+Three agents run their tests against one shared dev database and wipe out each other's data, until `dibs run -k locks/devdb -- ./test.sh` makes them take turns.
 
 ## Install
 
