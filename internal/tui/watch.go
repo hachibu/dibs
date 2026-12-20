@@ -93,7 +93,9 @@ type watchModel struct {
 	noAnim        bool
 	entries       []lock.Entry
 	cursor        int
-	open          string // key whose shared output is expanded below the table
+	owners        map[string]string    // last seen owner per key, to spot handoffs
+	flashes       map[string]time.Time // when each row last changed hands
+	open          string               // key whose shared output is expanded below the table
 	output        string
 	outErr        error
 	outFetching   bool
@@ -127,7 +129,8 @@ func newWatchModel(st lock.Store, prefix, owner string, noAnim bool) watchModel 
 	in.Width = 40
 
 	return watchModel{
-		st: st, prefix: prefix, owner: owner, noAnim: noAnim, bars: map[string]*smooth{},
+		st: st, prefix: prefix, owner: owner, noAnim: noAnim,
+		bars: map[string]*smooth{}, owners: map[string]string{}, flashes: map[string]time.Time{},
 		sp: sp, input: in, keys: newWatchKeys(), help: help.New(),
 	}
 }
@@ -355,6 +358,10 @@ func (m watchModel) table() string {
 			marker = lipgloss.NewStyle().Foreground(pink).Bold(true).Render("▶")
 		}
 
+		if !m.noAnim && flashLevel(m.flashes[e.Key], flashFor) > 0 {
+			marker = lipgloss.NewStyle().Foreground(flashHi).Bold(true).Render("✦")
+		}
+
 		lease := dimmed.Render("no expiry")
 		state := lipgloss.NewStyle().Foreground(amber).Render("● held")
 
@@ -370,7 +377,7 @@ func (m watchModel) table() string {
 				frac = b.pos // eased value once it has started moving
 			}
 
-			lease = leaseBar(frac, 16) + " " + label
+			lease = leaseBar(frac, 16, m.tick, !m.noAnim && !l.Expired()) + " " + label
 		}
 
 		owner := l.Owner
@@ -391,6 +398,8 @@ func (m watchModel) table() string {
 			switch {
 			case row == table.HeaderRow:
 				return st.Bold(true).Foreground(purple)
+			case m.flashing(row):
+				return st.Bold(true).Foreground(blend(flashLevel(m.flashes[m.entries[row].Key], flashFor), rowText, flashHi))
 			case row == m.cursor && col == 1:
 				return st.Bold(true).Foreground(pink)
 			case row == m.cursor:
@@ -469,13 +478,16 @@ func (m watchModel) onTick(_ watchTickMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m watchModel) onEntries(msg entriesMsg) (tea.Model, tea.Cmd) {
+	first := !m.loaded
 	m.fetching, m.loaded, m.err = false, true, msg.err
+
 	if msg.err != nil {
 		return m, nil
 	}
 
 	sel, _ := m.selected()
 	m.entries = msg.entries
+	m.noteHandoffs(first)
 
 	m.cursor = clampInt(m.cursor, 0, max(len(m.entries)-1, 0))
 	if _, ok := m.find(m.open); !ok {
@@ -666,6 +678,10 @@ func (m watchModel) writeContent(b *strings.Builder) {
 		b.WriteString(" " + m.sp.View() + " loading…\n")
 	case len(m.entries) == 0:
 		art := staticLock(lockClosed, dim, 0)
+		if !m.noAnim {
+			art = glimmerLock(lockClosed, dim, m.tick)
+		}
+
 		msg := lipgloss.NewStyle().Foreground(green).Bold(true).Render("○ No locks") + "\n" +
 			dimmed.Render(strings.Repeat("z ", 3)+" everything is unlocked.") + "\n\n" +
 			dimmed.Render("press a to acquire one")
@@ -705,4 +721,27 @@ func (m watchModel) writeStatus(b *strings.Builder) {
 	default:
 		b.WriteString("\n")
 	}
+}
+
+// flashFor is how long a row stays lit after it changes hands.
+const flashFor = 1200 * time.Millisecond
+
+// noteHandoffs lights up rows whose owner changed since the last refresh. The first load stays calm.
+func (m watchModel) noteHandoffs(first bool) {
+	for _, e := range m.entries {
+		prev, seen := m.owners[e.Key]
+		if !first && (!seen || prev != e.Lock.Owner) {
+			m.flashes[e.Key] = time.Now()
+		}
+
+		m.owners[e.Key] = e.Lock.Owner
+	}
+}
+
+func (m watchModel) flashing(row int) bool {
+	if m.noAnim || row < 0 || row >= len(m.entries) {
+		return false
+	}
+
+	return flashLevel(m.flashes[m.entries[row].Key], flashFor) > 0
 }

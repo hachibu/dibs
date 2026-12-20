@@ -78,8 +78,11 @@ func gradientText(s string, phase float64, stops ...lipgloss.Color) string {
 	return b.String()
 }
 
+// lowLease is the fraction of a lease below which the bar starts to pulse.
+const lowLease = 0.2
+
 // leaseBar draws a smooth (eighth-block) bar that shifts red -> amber -> green with frac.
-func leaseBar(frac float64, width int) string {
+func leaseBar(frac float64, width int, tick int, pulse bool) string {
 	frac = math.Max(0, math.Min(1, frac))
 	eighths := int(math.Round(frac * float64(width) * 8))
 	full, part := eighths/8, eighths%8
@@ -92,6 +95,9 @@ func leaseBar(frac float64, width int) string {
 	}
 
 	col := blend(frac, red, amber, green)
+	if pulse && frac < lowLease {
+		col = blend(0.5+0.5*math.Sin(float64(tick)*0.45), red, redHot) // breathe when nearly out
+	}
 
 	return lipgloss.NewStyle().Foreground(col).Render(bar) + dimmed.Render(strings.Repeat("░", width-cells))
 }
