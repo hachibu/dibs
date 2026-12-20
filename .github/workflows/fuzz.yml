@@ -1,0 +1,89 @@
+name: fuzz
+
+on:
+  schedule:
+    - cron: "17 7 * * *" # nightly, off-peak
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: How long to fuzz each target (Go duration, e.g. 10m or 30s)
+        required: false
+        default: 10m
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.fuzz }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { pkg: ./cmd/dibs, fuzz: FuzzParseWithKey }
+          - { pkg: ./internal/config, fuzz: FuzzParseLegacy }
+          - { pkg: ./internal/config, fuzz: FuzzParseJSON }
+          - { pkg: ./internal/lock, fuzz: FuzzDecode }
+          - { pkg: ./internal/lock, fuzz: FuzzRoundTrip }
+    env:
+      PKG: ${{ matrix.pkg }}
+      FUZZ: ${{ matrix.fuzz }}
+      FUZZTIME: ${{ inputs.fuzztime || '10m' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Fuzz ${{ matrix.fuzz }} for ${{ env.FUZZTIME }}
+        run: make fuzz-one PKG="$PKG" FUZZ="$FUZZ" FUZZTIME="$FUZZTIME"
+      - name: Upload the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-${{ matrix.fuzz }}
+          path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.fuzz }}/
+          if-no-files-found: warn
+      - name: Open or update an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ARTIFACT: fuzz-crash-${{ matrix.fuzz }}
+        run: |
+          set -euo pipefail
+          title="Fuzzing found a crash in ${FUZZ}"
+          dir="${PKG#./}/testdata/fuzz/${FUZZ}"
+          ids=$(git status --porcelain --untracked-files=all -- "$dir" | awk '{print $2}' | xargs -r -n1 basename | tr '\n' ' ')
+          example=${ids%% *}
+          body=$(mktemp)
+          cat > "$body" <<MD
+          The nightly fuzz run found a failing input for \`${FUZZ}\` in \`${PKG}\`.
+
+          - Run: ${RUN_URL}
+          - Commit: \`${GITHUB_SHA}\`
+          - New failing inputs: ${ids:-none saved (the run may have timed out or failed to build; see the log)}
+
+          ### Reproduce locally
+
+          1. Download the \`${ARTIFACT}\` artifact from the run above:
+             \`gh run download ${GITHUB_RUN_ID} -n ${ARTIFACT} -D ${dir}\`
+          2. Replay it:
+             \`go test ${PKG} -run '${FUZZ}/${example:-<id>}'\`
+          3. Fix the bug and commit the input under \`${dir}/\` so \`make test\` replays it on every PR.
+          MD
+          number=$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
+                     --jq "[.[] | select(.title == \"${title}\")][0].number // empty")
+          if [[ -n $number ]]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "$title" --body-file "$body"
+          fi
