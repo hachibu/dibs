@@ -4,13 +4,12 @@ Call dibs on anything. A global mutex for scripts, teams, and AI agents, built o
 No server, no database: the lock is an object, and S3's conditional writes make sure only one
 caller can create it.
 
-![Three agents deploy to staging one at a time while dibs watch shows who holds the lock](demo/agents.gif)
+![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
 ## Install
 
 ```sh
 go install github.com/hachibu/dibs/cmd/dibs@latest
-dibs init   # creates a bucket and saves it as your default
 ```
 
 ## How it works
