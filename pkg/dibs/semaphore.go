@@ -22,9 +22,9 @@ func (c *Client) Semaphore(key string, n int, opts ...LockOption) *Semaphore {
 }
 
 func (s *Semaphore) try(ctx context.Context, owner string) (lock.Store, int, error) {
-	n, _, err := s.sem.TryAcquire(ctx, newLock(owner, s.o.ttl))
+	n, _, err := s.sem.TryAcquire(ctx, newLock(s.sem.Now(), owner, s.o.ttl))
 	if err != nil {
-		return lock.Store{}, 0, heldErr(s.sem.Key(), err)
+		return lock.Store{}, 0, heldErr(s.sem.Key(), s.sem.Now(), err)
 	}
 
 	return s.sem.Slot(n), n, nil

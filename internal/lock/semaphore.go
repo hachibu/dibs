@@ -39,11 +39,18 @@ func (s Semaphore) Size() int { return s.size }
 // Key is the semaphore's base key; slots live under it.
 func (s Semaphore) Key() string { return s.st.Key() }
 
+// Now is the semaphore's current time (see Store.WithClock).
+func (s Semaphore) Now() time.Time { return s.st.Now() }
+
 // Slot returns the Store for slot i.
 func (s Semaphore) Slot(i int) Store { return s.st.At(fmt.Sprintf("%s/slot-%d", s.st.Key(), i)) }
 
 // FullError means every slot is held by a live lease.
-type FullError struct{ Holders []Lock }
+type FullError struct {
+	Holders []Lock
+	// now is when the holders were read; zero means time.Now at NextFree.
+	now time.Time
+}
 
 func (e *FullError) Error() string { return fmt.Sprintf("all %d slots are held", len(e.Holders)) }
 
@@ -52,12 +59,17 @@ func (e *FullError) Error() string { return fmt.Sprintf("all %d slots are held",
 func (e *FullError) NextFree() time.Duration {
 	var next time.Duration
 
+	now := e.now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
 	for _, h := range e.Holders {
 		if h.TTLSeconds == 0 {
 			continue
 		}
 
-		if r := max(h.Remaining(), 0); next == 0 || r < next {
+		if r := max(h.RemainingAt(now), 0); next == 0 || r < next {
 			next = r
 		}
 	}
@@ -98,7 +110,7 @@ func (s Semaphore) TryAcquire(ctx context.Context, l Lock) (int, *Lock, error) {
 		return -1, nil, ErrRace
 	}
 
-	return -1, nil, &FullError{holders}
+	return -1, nil, &FullError{Holders: holders, now: s.st.Now()}
 }
 
 // Held returns every slot currently held (expired leases included).

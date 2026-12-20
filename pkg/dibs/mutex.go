@@ -21,9 +21,9 @@ func (c *Client) Mutex(key string, opts ...LockOption) *Mutex {
 }
 
 func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
-	_, err := m.st.TryAcquire(ctx, newLock(owner, m.o.ttl))
+	_, err := m.st.TryAcquire(ctx, newLock(m.st.Now(), owner, m.o.ttl))
 	if err != nil {
-		return lock.Store{}, heldErr(m.st.Key(), err)
+		return lock.Store{}, heldErr(m.st.Key(), m.st.Now(), err)
 	}
 
 	return m.st, nil

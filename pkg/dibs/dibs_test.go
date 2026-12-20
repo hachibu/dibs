@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/hachibu/dibs/internal/clockfake"
 	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/pkg/dibs"
 )
@@ -231,4 +232,83 @@ func TestLeaseSlot(t *testing.T) {
 	if a.Slot() == b.Slot() || a.Slot() < 0 || a.Slot() > 1 || b.Slot() < 0 || b.Slot() > 1 {
 		t.Fatalf("slots %d and %d, want 0 and 1 in some order", a.Slot(), b.Slot())
 	}
+}
+
+// newClockClient is newClient with a fake clock, so a lease can be expired by
+// advancing the clock. Leases use a one hour TTL so the real-time renewal
+// ticker (TTL/3) never fires during the test.
+func newClockClient(t *testing.T) (*dibs.Client, *clockfake.Clock) {
+	t.Helper()
+
+	c := newClient(t)
+	clk := clockfake.New()
+	dibs.SetClockForTest(c, clk.Now)
+
+	return c, clk
+}
+
+func TestExpiredLeaseIsTakenOver(t *testing.T) {
+	ctx := t.Context()
+	c, clk := newClockClient(t)
+	ttl := dibs.WithTTL(time.Hour)
+
+	a, err := c.Mutex("locks/m", ttl).TryAcquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	clk.Advance(30 * time.Minute)
+
+	_, err = c.Mutex("locks/m", ttl).TryAcquire(ctx)
+
+	var he *dibs.HeldError
+	if !errors.As(err, &he) || he.RetryAfter != 30*time.Minute {
+		t.Fatalf("half way: %v, want held with RetryAfter 30m", err)
+	}
+
+	clk.Advance(31 * time.Minute)
+
+	b, err := c.Mutex("locks/m", ttl).Acquire(ctx) // waits for nothing: the lease is already expired
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.Release(ctx); !errors.Is(err, dibs.ErrLeaseLost) {
+		t.Fatalf("old holder Release = %v, want ErrLeaseLost", err)
+	}
+
+	if err := b.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFullSemaphoreFreesUpWhenALeaseExpires(t *testing.T) {
+	ctx := t.Context()
+	c, clk := newClockClient(t)
+	sem := c.Semaphore("locks/s", 2, dibs.WithTTL(time.Hour))
+
+	for range 2 {
+		if _, err := sem.TryAcquire(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		clk.Advance(10 * time.Minute)
+	}
+
+	// Slots were taken 20m and 10m ago: the first runs out in 40m.
+	_, err := sem.TryAcquire(ctx)
+
+	var he *dibs.HeldError
+	if !errors.As(err, &he) || he.RetryAfter != 40*time.Minute {
+		t.Fatalf("full: %v, want held with RetryAfter 40m", err)
+	}
+
+	clk.Advance(41 * time.Minute)
+
+	l, err := sem.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = l.Release(ctx)
 }

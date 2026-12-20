@@ -27,13 +27,22 @@ type Lock struct {
 func (l Lock) TTL() time.Duration { return time.Duration(l.TTLSeconds) * time.Second }
 
 // Age is how long ago the lock was taken or last renewed.
-func (l Lock) Age() time.Duration { return time.Since(l.AcquiredAt) }
+func (l Lock) Age() time.Duration { return l.AgeAt(time.Now()) }
+
+// AgeAt is Age as of now.
+func (l Lock) AgeAt(now time.Time) time.Duration { return now.Sub(l.AcquiredAt) }
 
 // Expired reports whether the lease has run out.
-func (l Lock) Expired() bool { return l.TTLSeconds > 0 && l.Age() > l.TTL() }
+func (l Lock) Expired() bool { return l.ExpiredAt(time.Now()) }
+
+// ExpiredAt is Expired as of now.
+func (l Lock) ExpiredAt(now time.Time) bool { return l.TTLSeconds > 0 && l.AgeAt(now) > l.TTL() }
 
 // Remaining is the time left on the lease (negative once expired).
-func (l Lock) Remaining() time.Duration { return l.TTL() - l.Age() }
+func (l Lock) Remaining() time.Duration { return l.RemainingAt(time.Now()) }
+
+// RemainingAt is Remaining as of now.
+func (l Lock) RemainingAt(now time.Time) time.Duration { return l.TTL() - l.AgeAt(now) }
 
 var (
 	// ErrNotHeld means there is no lock at the key.
@@ -58,6 +67,20 @@ func NewStore(c *s3.Client, bucket, key, region string) Store {
 	return Store{c: c, bucket: bucket, key: key, region: region}
 }
 
+// WithClock returns a Store that reads the time from now instead of time.Now.
+// It decides when leases expire, so tests can advance a fake clock instead of
+// sleeping.
+func (s Store) WithClock(now func() time.Time) Store { s.now = now; return s }
+
+// Now is the Store's current time (time.Now unless WithClock was used).
+func (s Store) Now() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+
+	return time.Now()
+}
+
 // Bucket is the S3 bucket holding the locks.
 func (s Store) Bucket() string { return s.bucket }
 
@@ -71,6 +94,7 @@ func (s Store) Region() string { return s.region }
 type Store struct {
 	c                   *s3.Client
 	bucket, key, region string
+	now                 func() time.Time // nil means time.Now
 }
 
 func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) error {
@@ -162,7 +186,7 @@ func (s Store) TryAcquire(ctx context.Context, l Lock) (*Lock, error) {
 		return nil, err
 	}
 
-	if !cur.Expired() {
+	if !cur.ExpiredAt(s.Now()) {
 		return nil, &HeldError{*cur}
 	}
 	// Stale lease: compare-and-swap so exactly one contender wins the takeover.
@@ -260,7 +284,7 @@ func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 		for _, o := range page.Contents {
 			k := aws.ToString(o.Key)
 
-			l, _, err := Store{c: s.c, bucket: s.bucket, key: k}.get(ctx, true)
+			l, _, err := s.At(k).get(ctx, true)
 			if errors.Is(err, ErrNotHeld) || errors.Is(err, ErrNotLock) {
 				continue // released while listing, or not a dibs object
 			}
@@ -287,7 +311,7 @@ func (s Store) Renew(ctx context.Context, owner string, ttl time.Duration, force
 		return nil, &HeldError{*cur}
 	}
 
-	n := Lock{Owner: cur.Owner, AcquiredAt: time.Now().UTC(), TTLSeconds: cur.TTLSeconds}
+	n := Lock{Owner: cur.Owner, AcquiredAt: s.Now().UTC(), TTLSeconds: cur.TTLSeconds}
 	if ttl > 0 {
 		n.TTLSeconds = int(ttl.Seconds())
 	}

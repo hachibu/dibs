@@ -173,7 +173,7 @@ func waitFor(ctx context.Context, poll time.Duration, try func(context.Context) 
 }
 
 // heldErr converts the engine's errors into a *HeldError.
-func heldErr(key string, err error) error {
+func heldErr(key string, now time.Time, err error) error {
 	var (
 		he *lock.HeldError
 		fe *lock.FullError
@@ -183,7 +183,7 @@ func heldErr(key string, err error) error {
 	case errors.As(err, &he):
 		var after time.Duration
 		if he.Holder.TTL() > 0 {
-			after = max(he.Holder.Remaining(), 0)
+			after = max(he.Holder.RemainingAt(now), 0)
 		}
 
 		return &HeldError{Key: key, Owners: []string{he.Holder.Owner}, RetryAfter: after}
@@ -199,6 +199,6 @@ func heldErr(key string, err error) error {
 	return err
 }
 
-func newLock(owner string, ttl time.Duration) lock.Lock {
-	return lock.Lock{Owner: owner, AcquiredAt: time.Now().UTC(), TTLSeconds: int(ttl / time.Second)}
+func newLock(now time.Time, owner string, ttl time.Duration) lock.Lock {
+	return lock.Lock{Owner: owner, AcquiredAt: now.UTC(), TTLSeconds: int(ttl / time.Second)}
 }
