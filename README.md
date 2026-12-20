@@ -62,6 +62,12 @@ Locks are taken in your name: your git email (or name) and this machine's hostna
 `ray@example.com (laptop)`, so the same person on two machines gets two names. `-o OWNER` sets
 it yourself; keep it unique per machine, since `renew` and `release` check only the name.
 
+`dibs run` renews the lease while COMMAND runs and releases the lock when it exits, passing on its
+exit code. A failed renewal is retried, but if the lock is lost (someone took it over, it was
+deleted, or no renewal succeeded for a whole lease), `run` stops COMMAND rather than let two run at
+once: SIGTERM, then SIGKILL if it's still running 10s later. It then exits with code 75 and leaves
+the lock alone, since it isn't yours any more.
+
 ### Go SDK
 
 dibs is also a Go package, so a program can take locks itself instead of going through the CLI:
@@ -194,7 +200,9 @@ slots, not thousands.
 ### Caveat
 
 Expiry depends on clocks, so a holder that freezes for longer than its lease may still believe it
-holds the lock. For anything critical, also have the protected resource reject stale callers.
+holds the lock. `dibs run` stops COMMAND once it notices the lock is gone, but until then (about a
+third of a lease, plus the 10s grace for COMMAND to exit) both may run. For anything critical, also
+have the protected resource reject stale callers.
 
 ## Development
 
