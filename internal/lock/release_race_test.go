@@ -53,7 +53,7 @@ func racingStoresAlways(
 ) (lock.Store, lock.Store) {
 	t.Helper()
 
-	srv := httptest.NewServer(s3test.NewServer())
+	srv := httptest.NewServer(s3test.New())
 	t.Cleanup(srv.Close)
 
 	mk := func(hc aws.HTTPClient) *s3.Client {

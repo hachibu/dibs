@@ -15,7 +15,7 @@ import (
 )
 
 func TestListSkipsObjectsThatAreNotLocks(t *testing.T) {
-	srv := httptest.NewServer(s3test.NewServer())
+	srv := httptest.NewServer(s3test.New())
 	t.Cleanup(srv.Close)
 
 	c := s3.New(s3.Options{

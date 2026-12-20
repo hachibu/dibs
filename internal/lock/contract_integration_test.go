@@ -75,7 +75,7 @@ func newContractEnv(t *testing.T) contractEnv {
 	)
 
 	if bucket == "" {
-		srv := httptest.NewServer(s3test.NewServer())
+		srv := httptest.NewServer(s3test.New())
 		t.Cleanup(srv.Close)
 
 		t.Logf("contract test against: in-memory fake")

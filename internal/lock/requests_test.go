@@ -19,7 +19,7 @@ import (
 func countingStore(t *testing.T, key string) (lock.Store, *s3test.Server) {
 	t.Helper()
 
-	fake := s3test.NewServer()
+	fake := s3test.New()
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 

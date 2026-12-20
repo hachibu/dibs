@@ -36,8 +36,8 @@ type Server struct {
 	reqs map[string]int
 }
 
-// NewServer returns an empty in-memory S3 handler.
-func NewServer() *Server {
+// New returns an empty in-memory S3 handler.
+func New() *Server {
 	return &Server{objs: map[string]object{}, ops: map[string]int{}, reqs: map[string]int{}}
 }
 
