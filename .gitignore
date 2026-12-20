@@ -1,4 +1,33 @@
+# Built dibs binary at the repo root (not ./cmd/dibs)
 /dibs
-*.exe
+
+# Release artifacts
 /dist/
+
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binaries built with `go test -c`
+*.test
+
+# Output and coverage profiles
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Go workspace files
+go.work
+go.work.sum
+
+# Local environment
+.env
+
+# Editor and OS files
+.idea/
+.vscode/
 .DS_Store
