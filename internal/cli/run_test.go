@@ -71,15 +71,35 @@ func helper(mode string) int {
 	return 99
 }
 
-// flakyS3 is the fake S3, but it can answer 503 to this owner's renewals.
+// flakyS3 is the fake S3, but it can answer 503 to this owner's renewals, and
+// a hook can see each request first: to advance the clock (the request takes
+// that long), to hang it, or to fail it with a 503.
 type flakyS3 struct {
 	fake    *s3test.Server
 	failing atomic.Bool
 	failed  atomic.Int32 // renewals answered with 503
 	renewed atomic.Int32 // renewals passed on to the fake
+
+	mu   sync.Mutex
+	hook func(*http.Request) bool // true fails the request
+}
+
+func unavailable(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = io.WriteString(w, "<Error><Code>SlowDown</Code></Error>")
+}
+
+func isSwap(r *http.Request) bool {
+	return r.Method == http.MethodPut && r.Header.Get("If-Match") != ""
 }
 
 func (f *flakyS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.intercept(r) {
+		unavailable(w)
+		return
+	}
+
 	if r.Method == http.MethodPut && r.Header.Get("If-Match") != "" {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -92,9 +112,7 @@ func (f *flakyS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if bytes.Contains(body, []byte(`"`+runOwner+`"`)) {
 			if f.failing.Load() {
 				f.failed.Add(1)
-				w.Header().Set("Content-Type", "application/xml")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = io.WriteString(w, "<Error><Code>SlowDown</Code></Error>")
+				unavailable(w)
 
 				return
 			}
@@ -104,6 +122,21 @@ func (f *flakyS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	f.fake.ServeHTTP(w, r)
+}
+
+func (f *flakyS3) setHook(h func(*http.Request) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.hook = h
+}
+
+func (f *flakyS3) intercept(r *http.Request) bool {
+	f.mu.Lock()
+	h := f.hook
+	f.mu.Unlock()
+
+	return h != nil && h(r)
 }
 
 // syncBuffer is a bytes.Buffer safe to write from run while the test reads it.
@@ -132,6 +165,8 @@ type runEnv struct {
 	client *s3.Client
 	clock  *clocktest.Clock // the runner's clock
 	st     lock.Store       // the runner's store
+	every  time.Duration    // the runner's renewal interval
+	asleep *atomic.Bool     // set while the runner's renew loop waits on its timer
 	out    *syncBuffer
 	done   chan int
 	ready  string
@@ -161,6 +196,8 @@ func newRunEnv(t *testing.T) *runEnv {
 		client: client,
 		clock:  clk,
 		st:     lock.NewStore(client, "test", runKey, "us-east-1").WithClock(clk.Now),
+		every:  5 * time.Millisecond,
+		asleep: &atomic.Bool{},
 		out:    &syncBuffer{},
 		done:   make(chan int, 1),
 		ready:  filepath.Join(dir, "ready"),
@@ -176,7 +213,7 @@ func (e *runEnv) start(mode string, grace time.Duration) {
 	e.t.Setenv(helperReadyEnv, e.ready)
 	e.t.Setenv(helperDoneEnv, e.finish)
 
-	r := runner{every: 5 * time.Millisecond, grace: grace, stderr: e.out}
+	r := runner{every: e.every, grace: grace, stderr: e.out, asleep: e.asleep}
 	req := Options{Owner: runOwner, TTL: runTTL, Argv: []string{os.Args[0]}}
 
 	go func() { e.done <- r.run(e.st, req) }()
@@ -197,6 +234,49 @@ func (e *runEnv) start(mode string, grace time.Duration) {
 	})
 }
 
+// fakeTimers makes the runner renew every third of a lease and run out at its
+// deadline by timers on e.clock, so only advancing the clock wakes it. Call it
+// before start.
+func (e *runEnv) fakeTimers() {
+	e.st = e.st.WithTimers(e.clock.After)
+	e.every = 0
+}
+
+// lostLock reports whether run has said it lost the lock.
+func (e *runEnv) lostLock() bool { return strings.Contains(e.out.String(), "dibs: lost the lock") }
+
+// settle waits until the renew loop is asleep on its one timer, or run has
+// said it lost the lock.
+func (e *runEnv) settle() {
+	e.t.Helper()
+
+	what := "run to sleep until its next renewal or deadline on e.clock, or lose the lock"
+	e.eventually(what, func() bool {
+		return e.lostLock() || (e.asleep.Load() && e.clock.Pending() == 1)
+	})
+}
+
+// lostAfter advances the clock a second at a time until run says it lost the
+// lock, and returns how long after start that was (or -1 if not within 2 TTLs).
+func (e *runEnv) lostAfter(start time.Time) time.Duration {
+	e.t.Helper()
+
+	for {
+		e.settle()
+
+		at := e.clock.Now().Sub(start)
+
+		switch {
+		case e.lostLock():
+			return at
+		case at >= 2*runTTL:
+			return -1
+		}
+
+		e.clock.Advance(time.Second)
+	}
+}
+
 func (e *runEnv) finishHelper() {
 	if err := os.WriteFile(e.finish, nil, 0o600); err != nil {
 		e.t.Error(err)
@@ -205,8 +285,13 @@ func (e *runEnv) finishHelper() {
 
 func (e *runEnv) eventually(what string, cond func() bool) {
 	e.t.Helper()
+	e.within(patience, what, cond)
+}
 
-	for deadline := time.Now().Add(patience); !cond(); time.Sleep(time.Millisecond) {
+func (e *runEnv) within(d time.Duration, what string, cond func() bool) {
+	e.t.Helper()
+
+	for deadline := time.Now().Add(d); !cond(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			e.t.Fatalf("timed out waiting for %s; run's stderr:\n%s", what, e.out.String())
 		}
@@ -389,4 +474,112 @@ func TestRunKillsACommandThatIgnoresSIGTERM(t *testing.T) {
 	}
 
 	e.wantOutput("(deleted); stopping ", "still running after "+grace.String()+"; killing it")
+}
+
+// The next two tests check that run stops COMMAND at the deadline other
+// clients go by (the acquired_at last written, plus the TTL), not at the
+// renewal tick after it, and not only once a hung renewal gives up.
+
+func TestRunStopsTheCommandAtTheDeadlineWhenRenewalsFail(t *testing.T) {
+	e := newRunEnv(t)
+	e.fakeTimers() // renewals every 10s of e.clock
+	e.start("wait", killGrace)
+
+	t0 := e.clock.Now() // the acquired_at run wrote
+
+	// Every read of the lock takes 1s. The renewal at t0+10s writes acquired_at
+	// t0+11s, so the deadline is t0+41s. Every renewal after it fails: at
+	// t0+21s (done at t0+22s) and t0+32s (done at t0+33s), so the next tick is
+	// t0+43s, after the deadline.
+	var swaps atomic.Int32
+
+	e.s3.setHook(func(r *http.Request) bool {
+		switch {
+		case r.Method == http.MethodGet:
+			e.clock.Advance(time.Second)
+		case isSwap(r):
+			return swaps.Add(1) > 1
+		}
+
+		return false
+	})
+
+	if got, want := e.lostAfter(t0), 11*time.Second+runTTL; got != want {
+		t.Fatalf("run said it lost the lock %v after it was acquired, want %v (the acquired_at "+
+			"of its last renewal + TTL, when other clients may take it over); stderr:\n%s",
+			got, want, e.out)
+	}
+
+	e.wantOutput("dibs: lost the lock on " + runKey + " (expired); stopping ")
+
+	if code := e.exitCode("after its lease expired"); code != ExitLostLock {
+		t.Fatalf("run = %d, want %d", code, ExitLostLock)
+	}
+
+	if n := swaps.Load(); n != 3 {
+		t.Fatalf("run sent %d renewals, want 3 (one that worked, two that failed)", n)
+	}
+}
+
+func TestRunStopsTheCommandAtTheDeadlineWhileARenewalHangs(t *testing.T) {
+	e := newRunEnv(t)
+	e.fakeTimers()
+	e.start("wait", killGrace)
+
+	// The first renewal's write never gets an answer: it hangs until run gives up on it.
+	hung := make(chan struct{})
+
+	var once sync.Once
+
+	e.s3.setHook(func(r *http.Request) bool {
+		if isSwap(r) {
+			once.Do(func() { close(hung) })
+
+			// Read the body first: the server only notices that the client gave
+			// up once it has.
+			_, _ = io.Copy(io.Discard, r.Body)
+
+			select {
+			case <-r.Context().Done():
+			case <-time.After(patience):
+			}
+
+			return true
+		}
+
+		return false
+	})
+
+	e.settle()
+	e.clock.Advance(runTTL / 3) // renew at t0+10s
+
+	select {
+	case <-hung:
+	case <-time.After(patience):
+		t.Fatalf("run sent no renewal at its first tick; stderr:\n%s", e.out)
+	}
+
+	// While the write hangs, take the clock to just before the deadline, then to it.
+	// Neither may wait for the hung request to time out (renewTimeout) first.
+	soon := renewTimeout / 2
+
+	e.within(soon, "run to watch its deadline while the renewal hangs", func() bool {
+		return e.clock.Pending() == 1 && !e.asleep.Load()
+	})
+	e.clock.Advance(runTTL - runTTL/3 - time.Second)
+	e.stillRunning("a second before its lease runs out")
+
+	if e.lostLock() {
+		t.Fatalf("run stopped the command before the deadline; stderr:\n%s", e.out)
+	}
+
+	e.clock.Advance(time.Second)
+
+	e.within(soon, "run to stop the command at its deadline while the renewal hangs", e.lostLock)
+
+	if code := e.exitCode("at its deadline while a renewal hung"); code != ExitLostLock {
+		t.Fatalf("run = %d, want %d", code, ExitLostLock)
+	}
+
+	e.wantOutput("dibs: lost the lock on " + runKey + " (expired); stopping ")
 }
