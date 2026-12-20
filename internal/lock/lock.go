@@ -44,6 +44,8 @@ var (
 	ErrNoLease = errors.New("lock has no lease; pass --ttl to set one")
 	// ErrRenewRace means the lock changed between reading and renewing it.
 	ErrRenewRace = errors.New("lock changed while renewing, try again")
+	// ErrReleaseRace means the lock kept changing between reading and deleting it.
+	ErrReleaseRace = errors.New("lock changed while releasing, try again")
 )
 
 // HeldError means someone else currently holds a live lock.
@@ -208,7 +210,7 @@ func (s Store) Release(ctx context.Context, owner string, force bool) (*Lock, er
 		return cur, err
 	}
 
-	return nil, ErrRace
+	return nil, ErrReleaseRace
 }
 
 // IsCode reports whether err is an AWS API error with one of the given codes.

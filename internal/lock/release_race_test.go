@@ -21,11 +21,17 @@ type beforeDelete struct {
 	next http.RoundTripper
 	hook func()
 	once sync.Once
+	// always runs hook before every DELETE, not just the first.
+	always bool
 }
 
 func (b *beforeDelete) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodDelete {
-		b.once.Do(b.hook)
+		if b.always {
+			b.hook()
+		} else {
+			b.once.Do(b.hook)
+		}
 	}
 
 	return b.next.RoundTrip(r)
@@ -34,6 +40,13 @@ func (b *beforeDelete) RoundTrip(r *http.Request) (*http.Response, error) {
 // racingStores returns a store whose first DELETE is preceded by hook(other),
 // and a second, plain store on the same bucket.
 func racingStores(t *testing.T, hook func(other lock.Store)) (lock.Store, lock.Store) {
+	t.Helper()
+
+	return racingStoresAlways(t, false, hook)
+}
+
+// racingStoresAlways is racingStores, optionally running hook before every DELETE.
+func racingStoresAlways(t *testing.T, always bool, hook func(other lock.Store)) (lock.Store, lock.Store) {
 	t.Helper()
 
 	srv := httptest.NewServer(fakes3.New())
@@ -50,7 +63,7 @@ func racingStores(t *testing.T, hook func(other lock.Store)) (lock.Store, lock.S
 	}
 
 	other := lock.NewStore(mk(srv.Client()), "test", "k", "us-east-1")
-	rt := &beforeDelete{next: http.DefaultTransport, hook: func() { hook(other) }}
+	rt := &beforeDelete{next: http.DefaultTransport, hook: func() { hook(other) }, always: always}
 	mine := lock.NewStore(mk(&http.Client{Transport: rt}), "test", "k", "us-east-1")
 
 	return mine, other
@@ -106,5 +119,29 @@ func TestReleaseDeletedBetweenReadAndDelete(t *testing.T) {
 
 	if _, _, err := other.Get(ctx); !errors.Is(err, lock.ErrNotHeld) {
 		t.Fatalf("Get = %v, want ErrNotHeld", err)
+	}
+}
+
+func TestReleaseKeepsLosingTheRace(t *testing.T) {
+	ctx := context.Background()
+
+	// The owner's lock is renewed before every delete, so both attempts lose.
+	mine, _ := racingStoresAlways(t, true, func(o lock.Store) {
+		if _, err := o.Renew(ctx, "alice", 0, false); err != nil {
+			t.Errorf("competing renew: %v", err)
+		}
+	})
+
+	if _, err := mine.TryAcquire(ctx, lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := mine.Release(ctx, "alice", false)
+	if !errors.Is(err, lock.ErrReleaseRace) {
+		t.Fatalf("Release = %v, want ErrReleaseRace", err)
+	}
+
+	if want := "lock changed while releasing, try again"; err.Error() != want {
+		t.Fatalf("message = %q, want %q", err, want)
 	}
 }
