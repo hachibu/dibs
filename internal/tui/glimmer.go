@@ -17,7 +17,6 @@ const (
 
 var (
 	glint   = pick("#4C1D95", "#FFFFFF") // the highlight the metal blends toward
-	redHot  = pick("#450A0A", "#FECACA") // the other end of a low-lease pulse
 	flashHi = cyan                       // what a row blinks to when its owner changes
 	rowText = pick("#111827", "#E5E7EB") // what the row fades back to
 )

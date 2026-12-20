@@ -143,17 +143,16 @@ type dibsLimiter struct{ sem *dibs.Semaphore }
 func (l dibsLimiter) Do(ctx context.Context, note func(string), fn func(context.Context) error) error {
 	lease, err := l.sem.TryAcquire(ctx)
 	if errors.Is(err, dibs.ErrHeld) { // every slot is taken: say so, then wait for one
-		note("waiting for a slot...")
+		note("⏳ waiting for a slot...")
 
 		lease, err = l.sem.Acquire(ctx)
-		if err == nil {
-			note("got a slot")
-		}
 	}
 
 	if err != nil {
 		return err
 	}
+
+	note("🔒 got a slot")
 
 	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
 

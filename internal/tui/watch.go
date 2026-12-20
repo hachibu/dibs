@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,7 @@ type watchModel struct {
 	cursor        int
 	owners        map[string]string    // last seen owner per key, to spot handoffs
 	flashes       map[string]time.Time // when each row last changed hands
-	bars          map[string]*smooth
+	gone          map[string]time.Time // released locks still shown, and when they were released
 	sp            spinner.Model
 	tick          int
 	width, height int
@@ -119,23 +120,12 @@ func newWatchModel(st lock.Store, prefix, owner string) watchModel {
 
 	return watchModel{
 		st: st, prefix: prefix, owner: owner,
-		bars: map[string]*smooth{}, owners: map[string]string{}, flashes: map[string]time.Time{},
+		owners: map[string]string{}, flashes: map[string]time.Time{}, gone: map[string]time.Time{},
 		sp: sp, input: in, keys: newWatchKeys(), help: help.New(),
 	}
 }
 
 func (m watchModel) Init() tea.Cmd { return tea.Batch(m.sp.Tick, watchTick()) }
-
-func (m watchModel) bar(k string) *smooth {
-	if s := m.bars[k]; s != nil {
-		return s
-	}
-
-	s := &smooth{}
-	m.bars[k] = s
-
-	return s
-}
 
 func (m watchModel) fetch() tea.Cmd {
 	return func() tea.Msg {
@@ -162,7 +152,12 @@ func (m watchModel) selected() (lock.Entry, bool) {
 		return lock.Entry{}, false
 	}
 
-	return m.entries[m.cursor], true
+	e := m.entries[m.cursor]
+	if _, released := m.gone[e.Key]; released {
+		return lock.Entry{}, false
+	}
+
+	return e, true
 }
 
 func (m watchModel) find(k string) (lock.Entry, bool) {
@@ -335,6 +330,7 @@ func (m watchModel) table() string {
 
 		lease := dimmed.Render("no expiry")
 		state := lipgloss.NewStyle().Foreground(amber).Render("● held")
+		_, released := m.gone[e.Key]
 
 		if l.TTLSeconds > 0 {
 			label := lock.Dur(l.Remaining()) + " left"
@@ -343,20 +339,25 @@ func (m watchModel) table() string {
 				state = lipgloss.NewStyle().Foreground(red).Render("● expired")
 			}
 
-			frac := lock.LeaseFrac(l)
-			if b := m.bar(e.Key); b.init {
-				frac = b.pos // eased value once it has started moving
-			}
+			lease = label
+		}
 
-			lease = leaseBar(frac, 16, m.tick, !l.Expired()) + " " + label
+		if released {
+			lease = dimmed.Render("-")
+			state = dimmed.Render("○ released")
 		}
 
 		owner := l.Owner
-		if m.mine(e) {
+		if m.mine(e) && !released {
 			owner += dimmed.Render("  ★ you")
 		}
 
-		rows[i] = []string{marker, e.Key, owner, lock.Dur(l.Age()), lease, state}
+		age := lock.Dur(l.Age())
+		if released {
+			age = "-"
+		}
+
+		rows[i] = []string{marker, e.Key, owner, age, lease, state}
 	}
 
 	return lipgloss.NewStyle().MarginLeft(1).Render(table.New().
@@ -383,10 +384,6 @@ func (m watchModel) table() string {
 
 func (m watchModel) onTick(_ watchTickMsg) (tea.Model, tea.Cmd) {
 	m.tick++
-	for i := range m.entries {
-		m.bar(m.entries[i].Key).step(lock.LeaseFrac(&m.entries[i].Lock))
-	}
-
 	cmds := []tea.Cmd{watchTick()}
 
 	if !m.fetching && time.Since(m.lastFetch) > time.Second {
@@ -411,7 +408,7 @@ func (m watchModel) onEntries(msg entriesMsg) (tea.Model, tea.Cmd) {
 	}
 
 	sel, _ := m.selected()
-	m.entries = msg.entries
+	m.entries = m.withReleased(msg.entries)
 	m.noteHandoffs(first)
 
 	m.cursor = clampInt(m.cursor, 0, max(len(m.entries)-1, 0))
@@ -619,6 +616,44 @@ func (m watchModel) writeStatus(b *strings.Builder) {
 
 // flashFor is how long a row stays lit after it changes hands.
 const flashFor = 1200 * time.Millisecond
+
+// releasedFor is how long a released lock stays in the table, marked released.
+const releasedFor = 5 * time.Second
+
+// withReleased merges the fresh list with locks that disappeared a moment ago,
+// so a release shows up as a state change instead of the row vanishing.
+func (m watchModel) withReleased(fresh []lock.Entry) []lock.Entry {
+	now := time.Now()
+	have := make(map[string]bool, len(fresh))
+
+	for _, e := range fresh {
+		have[e.Key] = true
+		delete(m.gone, e.Key) // taken again
+	}
+
+	for _, e := range m.entries {
+		if _, already := m.gone[e.Key]; !have[e.Key] && !already {
+			m.gone[e.Key] = now
+		}
+	}
+
+	out := fresh
+
+	for _, e := range m.entries {
+		if t, ok := m.gone[e.Key]; ok && !have[e.Key] {
+			if now.Sub(t) > releasedFor {
+				delete(m.gone, e.Key)
+				continue
+			}
+
+			out = append(out, e)
+		}
+	}
+
+	slices.SortFunc(out, func(a, b lock.Entry) int { return strings.Compare(a.Key, b.Key) })
+
+	return out
+}
 
 // noteHandoffs lights up rows whose owner changed since the last refresh. The first load stays calm.
 func (m watchModel) noteHandoffs(first bool) {

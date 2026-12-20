@@ -65,12 +65,17 @@ go get github.com/hachibu/dibs/pkg/dibs
 ```
 
 ```go
-import "github.com/hachibu/dibs/pkg/dibs"
+import (
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/hachibu/dibs/pkg/dibs"
+)
 
-c, err := dibs.NewFromEnv(ctx) // usual AWS credentials; bucket from DIBS_BUCKET or `dibs init`
+cfg, _ := config.LoadDefaultConfig(ctx) // usual AWS credentials
+c := dibs.New(s3.NewFromConfig(cfg), "my-bucket")
 
 // One at a time, anywhere. ctx is cancelled if the lease is lost.
-err = c.Mutex("locks/migrate").Do(ctx, migrate)
+err := c.Mutex("locks/migrate").Do(ctx, migrate)
 
 // Or hold it yourself.
 lease, err := c.Mutex("locks/deploy", dibs.WithTTL(time.Minute)).TryAcquire(ctx) // ErrHeld if taken
@@ -82,8 +87,8 @@ err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
 
 Leases default to 30s and are renewed in the background while you hold them. If renewal fails for a
 whole lease, or someone takes the lock over, `lease.Lost()` closes, and `Do` cancels your function's
-context with `ErrLeaseLost`. Already have an S3 client? Use `dibs.New(s3Client, bucket)`. Locks taken
-from Go and from the CLI are the same objects, so `dibs list` and `dibs watch` show both.
+context with `ErrLeaseLost`. Locks taken from Go and from the CLI are the same objects, so
+`dibs list` and `dibs watch` show both.
 
 ## How it works
 

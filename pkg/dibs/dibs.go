@@ -7,7 +7,8 @@
 // each race. Leases expire, so a crashed holder can't block everyone forever,
 // and the SDK renews them in the background while you hold them.
 //
-//	c, err := dibs.NewFromEnv(ctx) // AWS credentials as usual, bucket from DIBS_BUCKET
+//	cfg, err := config.LoadDefaultConfig(ctx) // AWS credentials as usual
+//	c := dibs.New(s3.NewFromConfig(cfg), "my-bucket")
 //
 //	// One at a time, anywhere:
 //	err = c.Mutex("locks/migrate").Do(ctx, func(ctx context.Context) error {
@@ -22,7 +23,6 @@
 package dibs
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -30,10 +30,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	dibsconfig "github.com/hachibu/dibs/internal/config"
 	"github.com/hachibu/dibs/internal/lock"
 )
 
@@ -44,8 +42,6 @@ var (
 	// ErrLeaseLost means a lease expired or was taken over before it was
 	// released, so whatever it protected may have run alongside someone else.
 	ErrLeaseLost = errors.New("dibs: lease lost")
-	// ErrNoBucket means NewFromEnv found no bucket to use.
-	ErrNoBucket = errors.New("dibs: no bucket: set DIBS_BUCKET or run `dibs init`")
 )
 
 // HeldError is returned by the Try methods when they can't get in.
@@ -98,27 +94,6 @@ func New(client *s3.Client, bucket string, opts ...Option) *Client {
 	}
 
 	return c
-}
-
-// NewFromEnv loads AWS settings the usual way (environment, ~/.aws, SSO,
-// instance roles) and uses the bucket in DIBS_BUCKET, else the one saved by
-// `dibs init`.
-func NewFromEnv(ctx context.Context, opts ...Option) (*Client, error) {
-	bucket := dibsconfig.DefaultBucket()
-	if bucket == "" {
-		return nil, ErrNoBucket
-	}
-
-	cfg, err := config.LoadDefaultConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	if sb, sr := dibsconfig.Saved(); bucket == sb && sr != "" {
-		cfg.Region = sr
-	}
-
-	return New(s3.NewFromConfig(cfg), bucket, opts...), nil
 }
 
 // leaseOwner makes a unique owner string for one lease.

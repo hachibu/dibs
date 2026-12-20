@@ -73,7 +73,7 @@ func tryOnce(st lock.Store, req Options, l lock.Lock) (lock.Store, *lock.Lock, e
 func jitter() time.Duration { return time.Duration(rand.Int64N(int64(100 * time.Millisecond))) } //nolint:gosec // not security
 
 func acquiredText(got lock.Store, req Options, prev *lock.Lock) string {
-	msg := fmt.Sprintf("acquired %s as %s", got.Key(), req.Owner)
+	msg := fmt.Sprintf("🔒 acquired %s as %s", got.Key(), req.Owner)
 
 	if req.TTL > 0 {
 		msg += fmt.Sprintf(" (lease %s)", lock.Dur(req.TTL))
@@ -128,7 +128,7 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 		}
 
 		if !announced {
-			fmt.Fprintf(os.Stderr, "dibs: waiting for %s, %s\n", st.Key(), who)
+			fmt.Fprintf(os.Stderr, "⏳ waiting for %s, %s\n", st.Key(), who)
 
 			announced = true
 		}
