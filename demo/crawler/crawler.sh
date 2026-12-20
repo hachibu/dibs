@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One scripted crawler for the rate-limit demo. Usage: crawler.sh NAME START_DELAY_SECONDS SITE
-# Act 1 crawls with no limit; act 2 crawls through a shared dibs rate limit.
+# One scripted crawler for the concurrency-limit demo. Usage: crawler.sh NAME START_DELAY_SECONDS SITE
+# Act 1 crawls with no limit; act 2 crawls through a shared dibs semaphore.
 name=$1
 delay=$2
 site=$3
@@ -11,11 +11,11 @@ tmux wait-for go1
 clear
 sleep "$delay"
 say "crawler -no-dibs"
-"$DEMO_DIR/crawler" -no-dibs -max 6 -url "http://$site/" | sed -u 's/^ *[0-9.]*s  //'
+"$DEMO_DIR/crawler" -no-dibs -max 10 -url "http://$site/" | sed -u 's/^ *[0-9.]*s  //'
 
 tmux wait-for go2
 clear
 sleep "$delay"
-say "crawler -rate 2/1s   # shared through dibs"
-"$DEMO_DIR/crawler" -rate 2/1s -max 6 -url "http://$site/" 2>&1 | sed -u 's/^ *[0-9.]*s  //'
+say "crawler -slots 2   # 2 at once, shared through dibs"
+"$DEMO_DIR/crawler" -slots 2 -max 10 -url "http://$site/" 2>&1 | sed -u 's/^ *[0-9.]*s  //'
 sleep 999

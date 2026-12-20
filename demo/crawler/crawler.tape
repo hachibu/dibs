@@ -1,4 +1,4 @@
-# Three crawlers share one rate-limited site: first with no limit, then through a dibs rate limit.
+# Three crawlers share one site that handles 2 requests at once: first with no limit, then through a dibs semaphore.
 # Render from the repo root:
 #   vhs demo/crawler/crawler.tape   (needs vhs, tmux, go; uses DIBS_BUCKET if set, else an in-memory fake S3)
 Output demo/crawler/crawler.gif
@@ -33,7 +33,7 @@ Sleep 7s
 # Act 2: the fix. Change the caption, pause so it can be read, then start the crawlers again.
 Hide
 Ctrl+B
-Type ":set status-left ' act 2: the same crawlers, each waiting on a shared dibs rate limit of 2 per second '"
+Type ":set status-left ' act 2: the same crawlers, each request holds one of 2 shared dibs semaphore slots '"
 Enter
 Show
 Sleep 2500ms

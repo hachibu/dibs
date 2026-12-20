@@ -22,12 +22,12 @@ if [ -z "$DIBS_BUCKET" ]; then
 fi
 
 # Pass the environment explicitly: a tmux server that is already running will not inherit it.
-env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_BOARDS=$DEMO_DIR/boards" -e "DIBS_BUCKET=$DIBS_BUCKET")
+env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "DEMO_BOARDS=$DEMO_DIR/boards" -e "DIBS_BUCKET=$DIBS_BUCKET")
 for v in AWS_ENDPOINT_URL_S3 AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_PROFILE; do
   [ -n "${!v}" ] && env_args+=(-e "$v=${!v}")
 done
 
-tmux -f /dev/null new-session -d -s "$S" -x 200 -y 50 "${env_args[@]}" "dibs watch -p boards/ -o observer"
+tmux -f /dev/null new-session -d -s "$S" -x 200 -y 50 "${env_args[@]}" "$DEMO_DIR/dibs watch -p boards/ -o observer"
 dash=$(tmux display -p -t "$S" '#{pane_id}')
 j1=$(tmux split-window -v -p 50 -P -F '#{pane_id}' -t "$dash" "bash demo/boards/agent.sh agent-1 blinky 0")
 j2=$(tmux split-window -h -p 75 -P -F '#{pane_id}' -t "$j1" "bash demo/boards/agent.sh agent-2 uart 0.3")

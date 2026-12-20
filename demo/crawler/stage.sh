@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lays out the rate-limit demo in tmux: a rate-limited site and the dibs dashboard on top, three
+# Lays out the concurrency-limit demo in tmux: a site that handles 2 requests at once and the dibs dashboard on top, three
 # crawlers below. Used by crawler.tape; needs tmux and go. Uses DIBS_BUCKET if set, otherwise
 # starts the in-memory fake S3 from examples/fakes3 so no AWS account is needed.
 S=crawler
@@ -30,7 +30,7 @@ done
 
 SITE=127.0.0.1:8080
 tmux -f /dev/null new-session -d -s "$S" -x 200 -y 50 "${env_args[@]}" \
-  "$DEMO_DIR/crawler -serve $SITE -rate 2/1s 2>&1 | sed -u 's/^[0-9\/]* [0-9:]* //'"
+  "$DEMO_DIR/crawler -serve $SITE -slots 2 2>&1 | sed -u 's/^[0-9\/]* [0-9:]* //'"
 site=$(tmux display -p -t "$S" '#{pane_id}')
 c1=$(tmux split-window -v -p 55 -P -F '#{pane_id}' -t "$site" "bash demo/crawler/crawler.sh crawler-1 0 $SITE")
 dash=$(tmux split-window -h -p 50 -P -F '#{pane_id}' -t "$site" "$DEMO_DIR/dibs watch -p crawl/ -o observer")
@@ -38,7 +38,7 @@ c2=$(tmux split-window -h -p 67 -P -F '#{pane_id}' -t "$c1" "bash demo/crawler/c
 c3=$(tmux split-window -h -p 50 -P -F '#{pane_id}' -t "$c2" "bash demo/crawler/crawler.sh crawler-3 2 $SITE")
 
 tmux set -t "$S" status-style "bg=#1e1e2e,fg=#a6adc8"
-tmux set -t "$S" status-left " act 1: three crawlers, one site that allows 2 requests per second, no limit "
+tmux set -t "$S" status-left " act 1: three crawlers, one site that can handle 2 requests at once, no limit "
 tmux set -t "$S" status-left-length 120
 tmux set -t "$S" status-right ""
 tmux set -t "$S" status-justify left
@@ -48,7 +48,7 @@ tmux set -t "$S" pane-border-status top
 tmux set -t "$S" pane-border-format " #{pane_title} "
 tmux set -t "$S" pane-border-style "fg=#585b70"
 tmux set -t "$S" pane-active-border-style "fg=#cba6f7"
-tmux select-pane -t "$site" -T "the site: requests per second (limit 2)"
+tmux select-pane -t "$site" -T "the site: handles 2 requests at once"
 tmux select-pane -t "$dash" -T "dibs watch: what everyone sees"
 tmux select-pane -t "$c1" -T "crawler-1"
 tmux select-pane -t "$c2" -T "crawler-2"

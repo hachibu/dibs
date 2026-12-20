@@ -13,22 +13,23 @@ Three agents, one shared dev database, zero manners: they trample each other's t
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
-### Rate limiting
+### Limiting concurrency
 
-Three crawlers, one website that allows 2 requests per second. With no limit they stampede it and
-most requests get a 429. Give them a shared `dibs` rate limit (`crawler -rate 2/1s`) and the site
-sees a steady 2 per second, no matter how many crawlers are running or where. The code is in
-[`examples/crawler`](examples/crawler/main.go), and there's more on rate limits [below](#more-than-one-semaphores-and-rate-limits).
+Three crawlers, one website that can only handle 2 requests at the same time. With no limit they
+swamp it and most requests get a 503. Make every request take a slot of a shared 2-slot semaphore
+(`dibs.Semaphore`) and the site never sees more than 2 at once, however many crawlers are running or
+where. The code is in [`examples/crawler`](examples/crawler/main.go).
 
-![Three crawlers hit one site: without a limit most requests get a 429, with a shared dibs rate limit the site sees a steady 2 per second](demo/crawler/crawler.gif)
+![Three crawlers hit one site: without a limit most requests get a 503, with a shared dibs semaphore the site never sees more than 2 at once](demo/crawler/crawler.gif)
 
-### One lock per board
+### A pool of boards
 
 Four agents flash programs to three RISC-V boards. Flashing blind, they overwrite each other's
-firmware and the tests fail. Give each board its own lock (`dibs run -k boards/riscv-N -- ./flash.sh`)
-and each agent flashes a board nobody else is using. The fourth waits for the first one to be freed.
+firmware and the tests fail. Make the boards a three-slot semaphore (`dibs run --slots 3 -k boards/riscv`)
+and each agent gets a slot that names a board nobody else is using, in `$DIBS_SLOT`. The fourth agent
+waits for the first slot to be freed.
 
-![Four agents share three boards: without locks they flash over each other, with one lock per board each gets its own](demo/boards/boards.gif)
+![Four agents share three boards: without locks they flash over each other, with a three-slot semaphore each gets its own](demo/boards/boards.gif)
 
 ## Install
 
@@ -96,10 +97,6 @@ defer lease.Release(ctx)
 
 // Up to 4 at a time.
 err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
-
-// At most 10 per second, across every process (like golang.org/x/time/rate, but global).
-lim := c.RateLimiter("rate/partner-api", 10, time.Second)
-err = lim.Wait(ctx)
 ```
 
 Leases default to 30s and are renewed in the background while you hold them. If renewal fails for a
@@ -107,7 +104,7 @@ whole lease, or someone takes the lock over, `lease.Lost()` closes, and `Do` can
 context with `ErrLeaseLost`. Already have an S3 client? Use `dibs.New(s3Client, bucket)`. Locks taken
 from Go and from the CLI are the same objects, so `dibs list` and `dibs watch` show both.
 
-## More than one: semaphores and rate limits
+## More than one: semaphores
 
 Give a key `--slots N` and it becomes a semaphore: up to N holders at once. Each slot is an ordinary
 dibs lock at `KEY/slot-0` … `KEY/slot-(N-1)`, so slots are won, expired and released exactly like
@@ -128,40 +125,21 @@ hand out a pool of distinct things, one each: boards, GPUs, ports.
 dibs run --slots 3 -k boards/riscv -- sh -c './flash.sh riscv-$DIBS_SLOT firmware.bin'
 ```
 
-A semaphore also makes a rate limit. Take a slot with a lease as long as the window and never give it
-back. A slot frees up only when its lease runs out, so no more than N callers can get in during any one
-window. `--rate N/D` does exactly that:
+### Example: a crawler that shares a concurrency limit
 
-```sh
-# at most 2 calls per second to this API, across every machine
-dibs run --rate 2/1s -k api/github -- curl -s https://api.github.com/rate_limit
-```
-
-Waiters sleep until the oldest permit expires (plus a little jitter) instead of polling blindly.
-
-### Example: a crawler that shares one rate limit
-
-[`examples/crawler`](examples/crawler/main.go) is a small web crawler built on the Go package.
-Before each request, every worker waits on a `dibs.RateLimiter` for `crawl/<host>`, so all copies of it, on any machine, share one
-limit for that site. With no `-url` it crawls a built-in demo site that answers 429 when it's hit too
-fast:
+[`examples/crawler`](examples/crawler/main.go) is a small web crawler built on the Go package. Each
+request runs inside `Semaphore("crawl/<host>", N).Do`, so all copies of it, on any machine, share one
+limit for that site. With no `-url` it crawls a built-in demo site that answers 503 when more than N
+requests arrive at once:
 
 ```console
-$ go run ./examples/crawler -rate 2/1s -max 12
-  0.03s  w5  200  http://127.0.0.1:39745/
-  0.07s  w2  200  http://127.0.0.1:39745/page/5
-  1.05s  w3  200  http://127.0.0.1:39745/page/7
-  1.07s  w0  200  http://127.0.0.1:39745/page/1
-  ...
-demo site, per second (limit 2 per 1s):
-    0s  ██
-    1s  ██
-    2s  ██
-  429s: 0
+$ go run ./examples/crawler -slots 2 -max 15
+...
+demo site (handles 2 at once): peak 2 in flight, 15 served, 0 turned away (503)
 ```
 
-Run it with `-no-dibs` for comparison: the workers stampede the site, and most requests get a 429. To
-see the limit hold across processes, serve the demo site once
+Run it with `-no-dibs` for comparison: the workers swamp the site, and about half the requests get a
+503. To see the limit hold across processes, serve the demo site once
 (`go run ./examples/crawler -serve 127.0.0.1:8080`), then start several crawlers with
 `-url http://127.0.0.1:8080/`.
 
@@ -172,8 +150,5 @@ Things to know:
 
 - Everyone using a key must pass the same N. A caller with a smaller N sees only some of the slots,
   and one with a bigger N lets in more holders than you meant.
-- Leases are stored in whole seconds, so the shortest window is 1s. For a high rate, raise N:
-  use `50/10s` rather than `5/1s`.
-- Each try is one or two S3 requests per slot it checks, so this suits limits of a few to a few dozen
-  per second, not thousands. Rate limiting relies on lease expiry, so it depends on clocks, as above.
-  If machines' clocks are off by a few hundred milliseconds, the rate is off by about as much.
+- Each try is one or two S3 requests per slot it checks, so this suits pools of a few to a few dozen
+  slots, not thousands.

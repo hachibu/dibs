@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One scripted agent for the boards demo. Usage: agent.sh NAME PROGRAM START_DELAY_SECONDS
-# Act 1 grabs board-0 without asking; act 2 takes the mutex of the first free board, one mutex per board.
+# Act 1 grabs board-0 without asking; act 2 takes a slot of a 3-slot semaphore and flashes the board that slot names.
 name=$1
 prog=$2
 delay=$3
@@ -17,16 +17,8 @@ say "./flash.sh riscv-0 $prog"
 tmux wait-for go2
 clear
 sleep "$delay"
-say "dibs run -k boards/riscv-N -- ./flash.sh riscv-N $prog"
-# One mutex per board. status finds a free one; dibs run takes its mutex, flashes, and unlocks.
-# If another agent grabs the board first, dibs run just waits its turn.
-while :; do
-  for n in 0 1 2; do
-    if dibs status -k "boards/riscv-$n" >/dev/null 2>&1; then
-      dibs run -k "boards/riscv-$n" -o "$name" --ttl 1m -- ./flash.sh "riscv-$n" "$prog"
-      sleep 999
-    fi
-  done
-  echo "  all boards busy, waiting..."
-  sleep 1
-done
+say "dibs run --slots 3 -k boards/riscv -- ./flash.sh riscv-\$DIBS_SLOT $prog"
+# The three boards are a three-slot semaphore: dibs run waits for a free slot, and tells the
+# command which one it won in DIBS_SLOT. That is the board to flash.
+"$DEMO_DIR/dibs" run --slots 3 -k boards/riscv -o "$name" --ttl 1m -- sh -c './flash.sh "riscv-$DIBS_SLOT" "$1"' sh "$prog"
+sleep 999
