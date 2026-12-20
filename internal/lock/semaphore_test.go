@@ -56,7 +56,12 @@ func TestSemaphoreAdmitsExactlyN(t *testing.T) {
 
 	for i := range 12 {
 		wg.Go(func() {
-			_, err := acquire(ctx, t, sem, lock.Lock{Owner: fmt.Sprint("w", i), AcquiredAt: time.Now()})
+			_, err := acquire(
+				ctx,
+				t,
+				sem,
+				lock.Lock{Owner: fmt.Sprint("w", i), AcquiredAt: time.Now()},
+			)
 
 			var fe *lock.FullError
 			switch {
@@ -81,7 +86,12 @@ func waitForSlot(ctx context.Context, t *testing.T, sem lock.Semaphore, owner st
 	t.Helper()
 
 	for {
-		if _, err := acquire(ctx, t, sem, lock.Lock{Owner: owner, AcquiredAt: time.Now()}); err == nil {
+		if _, err := acquire(
+			ctx,
+			t,
+			sem,
+			lock.Lock{Owner: owner, AcquiredAt: time.Now()},
+		); err == nil {
 			return
 		}
 
@@ -142,14 +152,24 @@ func TestExpiredSlotsAreTakenOver(t *testing.T) {
 	// Two slots taken 2s ago with a 1s lease have expired; the third is live.
 	old := time.Now().Add(-2 * time.Second)
 	for _, o := range []string{"a", "b"} {
-		if _, err := acquire(ctx, t, sem, lock.Lock{Owner: o, AcquiredAt: old, TTLSeconds: 1}); err != nil {
+		if _, err := acquire(
+			ctx,
+			t,
+			sem,
+			lock.Lock{Owner: o, AcquiredAt: old, TTLSeconds: 1},
+		); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	// Both slots are expired, so the next two calls take them over...
 	for _, o := range []string{"c", "d"} {
-		if _, err := acquire(ctx, t, sem, lock.Lock{Owner: o, AcquiredAt: time.Now(), TTLSeconds: 1}); err != nil {
+		if _, err := acquire(
+			ctx,
+			t,
+			sem,
+			lock.Lock{Owner: o, AcquiredAt: time.Now(), TTLSeconds: 1},
+		); err != nil {
 			t.Fatalf("%s should take over an expired slot: %v", o, err)
 		}
 	}
@@ -171,7 +191,12 @@ func TestReleaseOnlyYourOwnSlot(t *testing.T) {
 	ctx := context.Background()
 	sem := lock.NewSemaphore(newStore(t, "locks/db"), 2)
 
-	if _, err := acquire(ctx, t, sem, lock.Lock{Owner: "alice", AcquiredAt: time.Now()}); err != nil {
+	if _, err := acquire(
+		ctx,
+		t,
+		sem,
+		lock.Lock{Owner: "alice", AcquiredAt: time.Now()},
+	); err != nil {
 		t.Fatal(err)
 	}
 

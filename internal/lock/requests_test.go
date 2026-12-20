@@ -84,7 +84,10 @@ func TestMutexContendedRequests(t *testing.T) {
 	ctx := context.Background()
 	st, fake := countingStore(t, "locks/m")
 
-	if _, err := st.TryAcquire(ctx, lock.Lock{Owner: "a", AcquiredAt: time.Now(), TTLSeconds: 60}); err != nil {
+	if _, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "a", AcquiredAt: time.Now(), TTLSeconds: 60},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,7 +136,10 @@ func TestSemaphoreRequests(t *testing.T) {
 
 		// The first slot tried is free: one create-only PUT, whichever slot
 		// the random start picks.
-		if _, _, err := sem.TryAcquire(ctx, lock.Lock{Owner: "a", AcquiredAt: time.Now()}); err != nil {
+		if _, _, err := sem.TryAcquire(
+			ctx,
+			lock.Lock{Owner: "a", AcquiredAt: time.Now()},
+		); err != nil {
 			t.Fatal(err)
 		}
 
@@ -145,7 +151,10 @@ func TestSemaphoreRequests(t *testing.T) {
 		sem := lock.NewSemaphore(st, n)
 
 		for range n {
-			if _, _, err := sem.TryAcquire(ctx, lock.Lock{Owner: "a", AcquiredAt: time.Now(), TTLSeconds: 60}); err != nil {
+			if _, _, err := sem.TryAcquire(
+				ctx,
+				lock.Lock{Owner: "a", AcquiredAt: time.Now(), TTLSeconds: 60},
+			); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -176,7 +185,10 @@ func TestSemaphoreRequests(t *testing.T) {
 		fake.ResetRequests()
 
 		// Same as the mutex: create-only PUT refused, GET, If-Match PUT.
-		_, prev, err := sem.TryAcquire(ctx, lock.Lock{Owner: "b", AcquiredAt: time.Now(), TTLSeconds: 1})
+		_, prev, err := sem.TryAcquire(
+			ctx,
+			lock.Lock{Owner: "b", AcquiredAt: time.Now(), TTLSeconds: 1},
+		)
 		if err != nil || prev == nil {
 			t.Fatalf("want takeover, got prev=%v err=%v", prev, err)
 		}

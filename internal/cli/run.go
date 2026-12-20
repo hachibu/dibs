@@ -20,7 +20,8 @@ func Run(st lock.Store, req Options) int {
 		return code
 	}
 
-	cmd := exec.CommandContext(context.Background(), req.Argv[0], req.Argv[1:]...) //nolint:gosec // running the user's command is the point
+	//nolint:gosec // running the user's command is the point
+	cmd := exec.CommandContext(context.Background(), req.Argv[0], req.Argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
 	sig := make(chan os.Signal, 2) // forward Ctrl+C / SIGTERM so we still get to release

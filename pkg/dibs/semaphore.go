@@ -21,15 +21,6 @@ func (c *Client) Semaphore(key string, n int, opts ...LockOption) *Semaphore {
 	return &Semaphore{c: c, sem: lock.NewSemaphore(c.st.At(key), n), o: newLockOpts(opts)}
 }
 
-func (s *Semaphore) try(ctx context.Context, owner string) (lock.Store, int, error) {
-	n, _, err := s.sem.TryAcquire(ctx, newLock(s.sem.Now(), owner, s.o.ttl))
-	if err != nil {
-		return lock.Store{}, 0, heldErr(s.sem.Key(), s.sem.Now(), err)
-	}
-
-	return s.sem.Slot(n), n, nil
-}
-
 // TryAcquire takes a free slot, or returns a *HeldError (matching ErrHeld)
 // if all are held.
 func (s *Semaphore) TryAcquire(ctx context.Context) (*Lease, error) {
@@ -77,4 +68,13 @@ func (s *Semaphore) Do(ctx context.Context, fn func(context.Context) error) erro
 	}
 
 	return do(ctx, l, fn)
+}
+
+func (s *Semaphore) try(ctx context.Context, owner string) (lock.Store, int, error) {
+	n, _, err := s.sem.TryAcquire(ctx, newLock(s.sem.Now(), owner, s.o.ttl))
+	if err != nil {
+		return lock.Store{}, 0, heldErr(s.sem.Key(), s.sem.Now(), err)
+	}
+
+	return s.sem.Slot(n), n, nil
 }

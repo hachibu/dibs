@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,11 +12,7 @@ import (
 	"github.com/hachibu/dibs/internal/lock"
 )
 
-var (
-	owners   = []string{"ann", "bob", "cy", "dee"}
-	keySeq   atomic.Int64
-	modelTTL = 60
-)
+const modelTTL = 60
 
 const (
 	outHeld    = "held"
@@ -72,7 +67,9 @@ func expect(t *rapid.T, op, got, want string) {
 	}
 }
 
-func pick(t *rapid.T) string { return rapid.SampledFrom(owners).Draw(t, "owner") }
+func pick(t *rapid.T) string {
+	return rapid.SampledFrom([]string{"ann", "bob", "cy", "dee"}).Draw(t, "owner")
+}
 
 // mutexModel drives one mutex key and its reference model side by side.
 type mutexModel struct {
@@ -186,9 +183,11 @@ func (x *mutexModel) check(t *rapid.T) {
 
 func TestModelMutex(t *testing.T) {
 	base := newStore(t, "model")
+	keys := 0 // a fresh key per run
 
 	rapid.Check(t, func(t *rapid.T) {
-		x := &mutexModel{st: base.At(fmt.Sprint("mutex-", keySeq.Add(1)))}
+		keys++
+		x := &mutexModel{st: base.At(fmt.Sprint("mutex-", keys))}
 
 		t.Repeat(map[string]func(*rapid.T){
 			"acquire":       x.acquire(false),
@@ -362,11 +361,13 @@ func (x *semModel) check(t *rapid.T) {
 
 func TestModelSemaphore(t *testing.T) {
 	base := newStore(t, "model")
+	keys := 0 // a fresh key per run
 
 	rapid.Check(t, func(t *rapid.T) {
+		keys++
 		size := rapid.IntRange(1, 3).Draw(t, "size")
 		x := &semModel{
-			sem:   lock.NewSemaphore(base.At(fmt.Sprint("sem-", keySeq.Add(1))), size),
+			sem:   lock.NewSemaphore(base.At(fmt.Sprint("sem-", keys)), size),
 			slots: make([]cell, size),
 		}
 

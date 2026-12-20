@@ -18,10 +18,12 @@ import (
 	"github.com/hachibu/dibs/internal/lock"
 )
 
-// pollEvery is how often a waiting caller retries (it wakes sooner if a lease is about to run out).
+// pollEvery is how often a waiting caller retries (it wakes sooner if a lease is
+// about to run out).
 const pollEvery = 2 * time.Second
 
-func ctx30() (context.Context, context.CancelFunc) { //nolint:gosec // the caller owns the cancel func
+//nolint:gosec // the caller owns the cancel func
+func ctx30() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
 
@@ -70,7 +72,9 @@ func tryOnce(st lock.Store, req Options, l lock.Lock) (lock.Store, *lock.Lock, e
 }
 
 // jitter spreads out waiters that would otherwise all wake at the same instant.
-func jitter() time.Duration { return time.Duration(rand.Int64N(int64(100 * time.Millisecond))) } //nolint:gosec // not security
+func jitter() time.Duration {
+	return time.Duration(rand.Int64N(int64(100 * time.Millisecond))) //nolint:gosec // not security
+}
 
 func acquiredText(got lock.Store, req Options, prev *lock.Lock) string {
 	detail := got.Key()
@@ -92,7 +96,11 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 	start, announced := time.Now(), false
 
 	for {
-		l := lock.Lock{Owner: req.Owner, AcquiredAt: time.Now().UTC(), TTLSeconds: int(req.TTL.Seconds())}
+		l := lock.Lock{
+			Owner:      req.Owner,
+			AcquiredAt: time.Now().UTC(),
+			TTLSeconds: int(req.TTL.Seconds()),
+		}
 		got, prev, err := tryOnce(st, req, l)
 
 		var (
@@ -126,7 +134,11 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 		}
 
 		if req.Timeout > 0 && time.Since(start) > req.Timeout {
-			return st, errf("timed out after %s waiting for %s", lock.Dur(time.Since(start)), st.Key())
+			return st, errf(
+				"timed out after %s waiting for %s",
+				lock.Dur(time.Since(start)),
+				st.Key(),
+			)
 		}
 
 		if !announced {
@@ -275,7 +287,14 @@ func List(st lock.Store, prefix string) int {
 	_, _ = fmt.Fprintln(tw, "KEY\tOWNER\tAGE\tLEASE")
 
 	for _, e := range es {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", e.Key, e.Lock.Owner, lock.Dur(e.Lock.Age()), lock.LeaseText(e.Lock))
+		_, _ = fmt.Fprintf(
+			tw,
+			"%s\t%s\t%s\t%s\n",
+			e.Key,
+			e.Lock.Owner,
+			lock.Dur(e.Lock.Age()),
+			lock.LeaseText(e.Lock),
+		)
 	}
 
 	_ = tw.Flush()
@@ -294,7 +313,10 @@ func Init(st lock.Store) int {
 	case lock.IsCode(err, "BucketAlreadyOwnedByYou"):
 		fmt.Printf("bucket %s already exists\n", st.Bucket())
 	case lock.IsCode(err, "BucketAlreadyExists"):
-		return errf("bucket name %q is taken (names are global); pick another with -b", st.Bucket())
+		return errf(
+			"bucket name %q is taken (names are global); pick another with -b",
+			st.Bucket(),
+		)
 	default:
 		return errf("%v", err)
 	}

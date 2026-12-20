@@ -46,7 +46,11 @@ func racingStores(t *testing.T, hook func(other lock.Store)) (lock.Store, lock.S
 }
 
 // racingStoresAlways is racingStores, optionally running hook before every DELETE.
-func racingStoresAlways(t *testing.T, always bool, hook func(other lock.Store)) (lock.Store, lock.Store) {
+func racingStoresAlways(
+	t *testing.T,
+	always bool,
+	hook func(other lock.Store),
+) (lock.Store, lock.Store) {
 	t.Helper()
 
 	srv := httptest.NewServer(fakes3.New())
@@ -83,7 +87,10 @@ func TestReleaseTakenOverBetweenReadAndDelete(t *testing.T) {
 		}
 	})
 
-	if _, err := mine.TryAcquire(ctx, lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60}); err != nil {
+	if _, err := mine.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,7 +116,10 @@ func TestReleaseDeletedBetweenReadAndDelete(t *testing.T) {
 		}
 	})
 
-	if _, err := mine.TryAcquire(ctx, lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60}); err != nil {
+	if _, err := mine.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,7 +142,10 @@ func TestReleaseKeepsLosingTheRace(t *testing.T) {
 		}
 	})
 
-	if _, err := mine.TryAcquire(ctx, lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60}); err != nil {
+	if _, err := mine.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "alice", AcquiredAt: time.Now().UTC(), TTLSeconds: 60},
+	); err != nil {
 		t.Fatal(err)
 	}
 

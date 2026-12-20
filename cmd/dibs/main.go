@@ -32,7 +32,8 @@ func buildVersion() string {
 		return version
 	}
 
-	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" &&
+		bi.Main.Version != "(devel)" {
 		return bi.Main.Version
 	}
 
@@ -67,23 +68,54 @@ watch    live full-screen dashboard: select with arrows or mouse, a acquire, r r
 version  print the version (also --version)
 `
 
-func exitf(code int, format string, a ...any) {
-	fmt.Fprintf(os.Stderr, format, a...)
-	os.Exit(code)
+// exitError ends dibs: main prints msg to stderr and exits with code.
+type exitError struct {
+	msg  string
+	code int
+}
+
+func (e *exitError) Error() string { return e.msg }
+
+// usageError is a mistake on the command line: exit code 2.
+func usageError(format string, a ...any) error {
+	return &exitError{msg: fmt.Sprintf(format, a...), code: 2}
+}
+
+// failure is anything else that stops dibs: exit code 1.
+func failure(format string, a ...any) error {
+	return &exitError{msg: fmt.Sprintf(format, a...), code: 1}
+}
+
+// flagError turns a flag parse error into an exit. The flag package has already
+// printed the problem and the usage, so there is nothing more to say.
+func flagError(err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		return &exitError{code: 0}
+	}
+
+	return &exitError{code: 2}
 }
 
 const (
-	cmdInit = "init"
-	cmdRun  = "run"
+	cmdInit    = "init"
+	cmdRun     = "run"
+	cmdVersion = "version"
 )
 
-var commands = map[string]bool{
-	"acquire": true, "release": true, cmdRun: true, "status": true, "list": true,
-	"renew": true, cmdInit: true, "watch": true,
+// isCommand reports whether name is one of dibs's commands.
+func isCommand(name string) bool {
+	return takesKey(name) || name == "list" || name == cmdInit || name == "watch"
 }
 
-// takesKey lists the commands whose first argument is the lock key.
-var takesKey = map[string]bool{"acquire": true, "release": true, cmdRun: true, "status": true, "renew": true}
+// takesKey reports whether the command's first argument is the lock key.
+func takesKey(cmd string) bool {
+	switch cmd {
+	case "acquire", "release", cmdRun, "status", "renew":
+		return true
+	}
+
+	return false
+}
 
 var errNoKey = errors.New("a lock KEY is required, e.g. dibs run deploy -- ./deploy.sh")
 
@@ -117,25 +149,29 @@ func parseWithKey(fs *flag.FlagSet, args []string, keyFlag *string) (string, []s
 
 // parseOperands parses args into c's flags and returns what is left over: for
 // run, the command; otherwise nothing. Commands that take a key also set c.key.
-func parseOperands(cmd string, fs *flag.FlagSet, c *settings, args []string) []string {
-	if !takesKey[cmd] {
-		_ = fs.Parse(args) // ExitOnError: it exits on failure
+func parseOperands(cmd string, fs *flag.FlagSet, c *settings, args []string) ([]string, error) {
+	if !takesKey(cmd) {
+		if err := fs.Parse(args); err != nil {
+			return nil, flagError(err)
+		}
 
-		return fs.Args()
+		return fs.Args(), nil
 	}
 
 	key, rest, err := parseWithKey(fs, args, &c.key)
-	if err != nil {
-		exitf(2, "%v\n\n%s", err, usage)
-	}
 
-	if cmd != cmdRun && len(rest) > 0 {
-		exitf(2, "unexpected argument %q\n\n%s", rest[0], usage)
+	switch {
+	case errors.Is(err, errNoKey):
+		return nil, usageError("%v\n\n%s", err, usage)
+	case err != nil:
+		return nil, flagError(err)
+	case cmd != cmdRun && len(rest) > 0:
+		return nil, usageError("unexpected argument %q\n\n%s", rest[0], usage)
 	}
 
 	c.key = key
 
-	return rest
+	return rest, nil
 }
 
 // settings is everything parsed from the command line.
@@ -144,31 +180,28 @@ type settings struct {
 	bucket, key string
 }
 
-// commandName returns the command name, handling --version.
-func commandName(args []string) string {
+// commandName returns the command name, with --version and -v as "version".
+func commandName(args []string) (string, error) {
 	if len(args) < 2 {
-		exitf(2, "%s", usage)
+		return "", usageError("%s", usage)
 	}
 
 	name := args[1]
 
-	if name == "version" || name == "--version" || name == "-v" {
-		_, _ = fmt.Fprintln(os.Stdout, "dibs", buildVersion())
-
-		os.Exit(0)
+	switch {
+	case name == cmdVersion || name == "--version" || name == "-v":
+		return cmdVersion, nil
+	case !isCommand(name):
+		return "", usageError("%s", usage)
 	}
 
-	if !commands[name] {
-		exitf(2, "%s", usage)
-	}
-
-	return name
+	return name, nil
 }
 
-func parseArgs(cmd string, args []string) settings {
+func parseArgs(cmd string, args []string) (settings, error) {
 	var c settings
 
-	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.StringVar(&c.bucket, "b", dibsconfig.DefaultBucket(), "")
 	fs.StringVar(&c.key, "k", "", "") // hidden: the older way to pass KEY
 	fs.StringVar(&c.opts.Owner, "o", "", "")
@@ -182,10 +215,13 @@ func parseArgs(cmd string, args []string) settings {
 
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
-	rest := parseOperands(cmd, fs, &c, args)
+	rest, err := parseOperands(cmd, fs, &c, args)
+	if err != nil {
+		return c, err
+	}
 
 	if c.opts.Slots < 0 {
-		exitf(2, "--slots (-n) must be positive\n")
+		return c, usageError("--slots (-n) must be positive\n")
 	}
 
 	if c.opts.Owner == "" {
@@ -194,7 +230,7 @@ func parseArgs(cmd string, args []string) settings {
 
 	if cmd == cmdRun {
 		if c.opts.Argv = rest; len(c.opts.Argv) == 0 {
-			exitf(2, "run needs a command after --\n\n%s", usage)
+			return c, usageError("run needs a command after --\n\n%s", usage)
 		}
 
 		c.opts.Wait = true
@@ -202,12 +238,17 @@ func parseArgs(cmd string, args []string) settings {
 			c.opts.TTL = 5 * time.Minute
 		}
 
-		c.opts.Owner += fmt.Sprintf(" (pid %d)", os.Getpid()) // unique, so a late release can't hit a successor's lock
+		// unique, so a late release can't hit a successor's lock
+		c.opts.Owner += fmt.Sprintf(" (pid %d)", os.Getpid())
 	}
 
 	switch {
 	case c.bucket == "" && cmd != cmdInit:
-		exitf(2, "no bucket: pass -b, or run `dibs init` once to create one and save it as your default (~/.dibs/config.json)\n\n%s", usage)
+		return c, usageError(
+			"no bucket: pass -b, or run `dibs init` once to create one and save it as "+
+				"your default (~/.dibs/config.json)\n\n%s",
+			usage,
+		)
 	case c.bucket == "" && cmd == cmdInit:
 		var r [4]byte
 
@@ -215,7 +256,7 @@ func parseArgs(cmd string, args []string) settings {
 		c.bucket = "dibs-" + hex.EncodeToString(r[:])
 	}
 
-	return c
+	return c, nil
 }
 
 const noRegionHelp = `dibs: no AWS region is set.
@@ -237,21 +278,24 @@ const noCredentialsHelp = `dibs: could not find AWS credentials.
   AWS said: %v
 `
 
-// checkCredentials fails early, with fix-it steps, instead of letting the first S3 call fail obscurely.
-func checkCredentials(cfg aws.Config) {
+// checkCredentials fails early, with fix-it steps, instead of letting the first S3
+// call fail obscurely.
+func checkCredentials(cfg aws.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	_, err := cfg.Credentials.Retrieve(ctx)
 	if err != nil {
-		exitf(1, noCredentialsHelp, err)
+		return failure(noCredentialsHelp, err)
 	}
+
+	return nil
 }
 
-func newStore(c settings) lock.Store {
+func newStore(c settings) (lock.Store, error) {
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
-		exitf(1, "%v\n", err)
+		return lock.Store{}, failure("%v\n", err)
 	}
 
 	region := cfg.Region
@@ -260,45 +304,83 @@ func newStore(c settings) lock.Store {
 	}
 
 	if region == "" {
-		exitf(1, noRegionHelp)
+		return lock.Store{}, failure("%s", noRegionHelp)
 	}
 
-	checkCredentials(cfg)
+	if err := checkCredentials(cfg); err != nil {
+		return lock.Store{}, err
+	}
 
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) { o.Region = region })
 
-	return lock.NewStore(client, c.bucket, c.key, region)
+	return lock.NewStore(client, c.bucket, c.key, region), nil
 }
 
-func dispatch(cmd string, st lock.Store, c settings) int {
+func dispatch(cmd string, st lock.Store, c settings) (int, error) {
 	switch cmd {
 	case "acquire":
-		return cli.Acquire(st, c.opts, os.Stdout)
+		return cli.Acquire(st, c.opts, os.Stdout), nil
 	case "release":
-		return cli.Release(st, c.opts)
+		return cli.Release(st, c.opts), nil
 	case cmdRun:
-		return cli.Run(st, c.opts)
+		return cli.Run(st, c.opts), nil
 	case "status":
-		return cli.Status(st, c.opts)
+		return cli.Status(st, c.opts), nil
 	case "list":
-		return cli.List(st, c.opts.Prefix)
+		return cli.List(st, c.opts.Prefix), nil
 	case "renew":
-		return cli.Renew(st, c.opts)
+		return cli.Renew(st, c.opts), nil
 	case cmdInit:
-		return cli.Init(st)
+		return cli.Init(st), nil
 	case "watch":
 		err := tui.Watch(st, c.opts.Prefix, c.opts.Owner)
 		if err != nil {
-			exitf(1, "%v\n", err)
+			return 0, failure("%v\n", err)
 		}
 	}
 
-	return 0
+	return 0, nil
+}
+
+// run is dibs without the exit, so main is the only place that exits.
+func run(args []string) (int, error) {
+	cmd, err := commandName(args)
+	if err != nil {
+		return 0, err
+	}
+
+	if cmd == cmdVersion {
+		_, _ = fmt.Fprintln(os.Stdout, "dibs", buildVersion())
+
+		return 0, nil
+	}
+
+	c, err := parseArgs(cmd, args[2:])
+	if err != nil {
+		return 0, err
+	}
+
+	st, err := newStore(c)
+	if err != nil {
+		return 0, err
+	}
+
+	return dispatch(cmd, st, c)
 }
 
 func main() {
-	cmd := commandName(os.Args)
-	c := parseArgs(cmd, os.Args[2:])
+	code, err := run(os.Args)
 
-	os.Exit(dispatch(cmd, newStore(c), c))
+	var exit *exitError
+
+	switch {
+	case errors.As(err, &exit):
+		_, _ = fmt.Fprint(os.Stderr, exit.msg)
+		code = exit.code
+	case err != nil:
+		_, _ = fmt.Fprintln(os.Stderr, "dibs:", err)
+		code = 1
+	}
+
+	os.Exit(code)
 }

@@ -83,24 +83,6 @@ func newCanvas(w, h int) *canvas {
 	return c
 }
 
-func (c *canvas) put(x, y int, r rune, col lipgloss.Color, overwrite bool) {
-	if x < 0 || y < 0 || x >= c.w || y >= c.h {
-		return
-	}
-
-	if overwrite || c.cells[y][x].r == 0 {
-		c.cells[y][x] = cell{r, col}
-	}
-}
-
-func (c *canvas) text(x, y int, s string, col lipgloss.Color) {
-	for i, r := range []rune(s) {
-		if r != ' ' {
-			c.put(x+i, y, r, col, true)
-		}
-	}
-}
-
 func (c *canvas) String() string {
 	lines := make([]string, c.h)
 	for y, row := range c.cells {
@@ -119,6 +101,24 @@ func (c *canvas) String() string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func (c *canvas) put(x, y int, r rune, col lipgloss.Color, overwrite bool) {
+	if x < 0 || y < 0 || x >= c.w || y >= c.h {
+		return
+	}
+
+	if overwrite || c.cells[y][x].r == 0 {
+		c.cells[y][x] = cell{r, col}
+	}
+}
+
+func (c *canvas) text(x, y int, s string, col lipgloss.Color) {
+	for i, r := range []rune(s) {
+		if r != ' ' {
+			c.put(x+i, y, r, col, true)
+		}
+	}
 }
 
 // --- the animation ---
@@ -147,7 +147,11 @@ func newAnim(kind string, confetti bool) *animState {
 
 	switch kind {
 	case kindLock:
-		a.sp, a.h, a.total = harmonica.NewSpring(harmonica.FPS(animFPS), 9, 0.2), 3, 26 // dropped from 3 rows up
+		a.sp, a.h, a.total = harmonica.NewSpring(
+			harmonica.FPS(animFPS),
+			9,
+			0.2,
+		), 3, 26 // dropped from 3 rows up
 	case kindUnlock:
 		a.sp, a.total = harmonica.NewSpring(harmonica.FPS(animFPS), 9, 0.2), 26
 	case kindRattle:

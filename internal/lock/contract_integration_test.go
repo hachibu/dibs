@@ -45,7 +45,11 @@ import (
 	"github.com/hachibu/dibs/internal/lock"
 )
 
-var bucketFlag = flag.String("dibs.bucket", "", "real S3 bucket for the contract test (empty: use the in-memory fake)")
+var bucketFlag = flag.String(
+	"dibs.bucket",
+	"",
+	"real S3 bucket for the contract test (empty: use the in-memory fake)",
+)
 
 // contractEnv is a client plus a private key prefix in the real bucket.
 type contractEnv struct {
@@ -115,7 +119,10 @@ func (e contractEnv) deleteAll(t *testing.T) {
 	t.Helper()
 
 	ctx := context.Background()
-	pg := s3.NewListObjectsV2Paginator(e.c, &s3.ListObjectsV2Input{Bucket: &e.bucket, Prefix: &e.prefix})
+	pg := s3.NewListObjectsV2Paginator(
+		e.c,
+		&s3.ListObjectsV2Input{Bucket: &e.bucket, Prefix: &e.prefix},
+	)
 
 	for pg.HasMorePages() {
 		page, err := pg.NextPage(ctx)
@@ -126,7 +133,10 @@ func (e contractEnv) deleteAll(t *testing.T) {
 		}
 
 		for _, o := range page.Contents {
-			if _, err := e.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &e.bucket, Key: o.Key}); err != nil {
+			if _, err := e.c.DeleteObject(
+				ctx,
+				&s3.DeleteObjectInput{Bucket: &e.bucket, Key: o.Key},
+			); err != nil {
 				t.Errorf("cleanup: delete %s: %v", aws.ToString(o.Key), err)
 			}
 		}
@@ -187,7 +197,10 @@ func TestContractCreate(t *testing.T) {
 	}
 
 	_, rawErr := e.c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &e.bucket, Key: aws.String(st.Key()), Body: bytes.NewReader([]byte("{}")), IfNoneMatch: aws.String("*"),
+		Bucket:      &e.bucket,
+		Key:         aws.String(st.Key()),
+		Body:        bytes.NewReader([]byte("{}")),
+		IfNoneMatch: aws.String("*"),
 	})
 	if rawErr == nil {
 		t.Fatal("raw create over an existing object succeeded; If-None-Match: * is not honoured")
@@ -322,7 +335,10 @@ func TestContractConditionalDelete(t *testing.T) {
 	}
 
 	// Deleting with the old ETag must fail and leave the object in place.
-	_, err = e.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &e.bucket, Key: aws.String(st.Key()), IfMatch: &stale})
+	_, err = e.c.DeleteObject(
+		ctx,
+		&s3.DeleteObjectInput{Bucket: &e.bucket, Key: aws.String(st.Key()), IfMatch: &stale},
+	)
 	if err == nil {
 		t.Fatal("delete with a stale If-Match succeeded; conditional delete is not honoured")
 	}
@@ -335,7 +351,10 @@ func TestContractConditionalDelete(t *testing.T) {
 	}
 
 	// Deleting with the current ETag works.
-	if _, err := e.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &e.bucket, Key: aws.String(st.Key()), IfMatch: &current}); err != nil {
+	if _, err := e.c.DeleteObject(
+		ctx,
+		&s3.DeleteObjectInput{Bucket: &e.bucket, Key: aws.String(st.Key()), IfMatch: &current},
+	); err != nil {
 		t.Fatalf("delete with the current If-Match: %v", err)
 	}
 
@@ -380,7 +399,9 @@ func TestContractList(t *testing.T) {
 	}
 
 	if _, err := e.c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: &e.bucket, Key: aws.String(e.prefix + "list/notes.txt"), Body: bytes.NewReader([]byte("just text")),
+		Bucket: &e.bucket,
+		Key:    aws.String(e.prefix + "list/notes.txt"),
+		Body:   bytes.NewReader([]byte("just text")),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +418,8 @@ func TestContractList(t *testing.T) {
 	}
 
 	want := map[string]string{e.prefix + "list/a": "alice", e.prefix + "list/b": "bob"}
-	if len(owners) != len(want) || owners[e.prefix+"list/a"] != "alice" || owners[e.prefix+"list/b"] != "bob" {
+	if len(owners) != len(want) || owners[e.prefix+"list/a"] != "alice" ||
+		owners[e.prefix+"list/b"] != "bob" {
 		t.Fatalf("List = %v, want %v", owners, want)
 	}
 }

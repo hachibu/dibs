@@ -15,7 +15,10 @@ func StealForTest(ctx context.Context, c *Client, key string) error {
 		return err
 	}
 
-	_, err := st.TryAcquire(ctx, lock.Lock{Owner: "thief", AcquiredAt: st.Now().UTC(), TTLSeconds: 60})
+	_, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "thief", AcquiredAt: st.Now().UTC(), TTLSeconds: 60},
+	)
 
 	return err
 }

@@ -28,7 +28,13 @@ type Lease struct {
 
 // newLease starts renewing in the background. Renewal keeps ctx's values but
 // not its cancellation: the lease outlives the call that acquired it.
-func newLease(ctx context.Context, st lock.Store, owner string, ttl time.Duration, slot int) *Lease {
+func newLease(
+	ctx context.Context,
+	st lock.Store,
+	owner string,
+	ttl time.Duration,
+	slot int,
+) *Lease {
 	l := &Lease{
 		st: st, owner: owner, ttl: ttl, slot: slot,
 		lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
@@ -46,6 +52,30 @@ func (l *Lease) Slot() int { return l.slot }
 // whole TTL, or someone took the lock over. Stop the protected work when it
 // closes. Do does this for you by cancelling its context.
 func (l *Lease) Lost() <-chan struct{} { return l.lost }
+
+// Release stops renewing and deletes the lock. It returns ErrLeaseLost if the
+// lease had already expired or been taken over. Calling it again returns the
+// same result.
+func (l *Lease) Release(ctx context.Context) error {
+	l.release.Do(func() {
+		close(l.stop)
+		<-l.done
+
+		_, err := l.st.Release(ctx, l.owner, false)
+
+		var he *lock.HeldError
+
+		switch {
+		case errors.As(err, &he), errors.Is(err, lock.ErrNotHeld):
+			l.markLost()
+			l.relErr = ErrLeaseLost
+		case err != nil:
+			l.relErr = err
+		}
+	})
+
+	return l.relErr
+}
 
 func (l *Lease) markLost() { l.lostOnce.Do(func() { close(l.lost) }) }
 
@@ -91,30 +121,6 @@ func (l *Lease) keepAlive(parent context.Context) {
 	}
 }
 
-// Release stops renewing and deletes the lock. It returns ErrLeaseLost if the
-// lease had already expired or been taken over. Calling it again returns the
-// same result.
-func (l *Lease) Release(ctx context.Context) error {
-	l.release.Do(func() {
-		close(l.stop)
-		<-l.done
-
-		_, err := l.st.Release(ctx, l.owner, false)
-
-		var he *lock.HeldError
-
-		switch {
-		case errors.As(err, &he), errors.Is(err, lock.ErrNotHeld):
-			l.markLost()
-			l.relErr = ErrLeaseLost
-		case err != nil:
-			l.relErr = err
-		}
-	})
-
-	return l.relErr
-}
-
 // do runs fn while holding l, cancels fn's context if the lease is lost, then
 // releases.
 func do(ctx context.Context, l *Lease, fn func(context.Context) error) error {
@@ -139,7 +145,11 @@ func do(ctx context.Context, l *Lease, fn func(context.Context) error) error {
 
 // waitFor retries try until it wins or ctx ends, sleeping until the next lease
 // is due to expire (capped at poll), plus jitter.
-func waitFor(ctx context.Context, poll time.Duration, try func(context.Context) (lock.Store, error)) (lock.Store, error) {
+func waitFor(
+	ctx context.Context,
+	poll time.Duration,
+	try func(context.Context) (lock.Store, error),
+) (lock.Store, error) {
 	for {
 		st, err := try(ctx)
 
@@ -159,7 +169,7 @@ func waitFor(ctx context.Context, poll time.Duration, try func(context.Context) 
 			wait = he.RetryAfter
 		}
 
-		wait += time.Duration(rand.Int64N(int64(100 * time.Millisecond))) //nolint:gosec // jitter, not security
+		wait += time.Duration(rand.Int64N(int64(100 * time.Millisecond))) //nolint:gosec // jitter
 
 		t := time.NewTimer(wait)
 		select {

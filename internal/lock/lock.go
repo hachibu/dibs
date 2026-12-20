@@ -62,6 +62,13 @@ type HeldError struct{ Holder Lock }
 
 func (e *HeldError) Error() string { return "lock held by " + e.Holder.Owner }
 
+// Store is one lock key in one bucket.
+type Store struct {
+	c                   *s3.Client
+	bucket, key, region string
+	now                 func() time.Time // nil means time.Now
+}
+
 // NewStore points a Store at one lock key in a bucket.
 func NewStore(c *s3.Client, bucket, key, region string) Store {
 	return Store{c: c, bucket: bucket, key: key, region: region}
@@ -90,79 +97,9 @@ func (s Store) Key() string { return s.key }
 // Region is the bucket's region.
 func (s Store) Region() string { return s.region }
 
-// Store is one lock key in one bucket.
-type Store struct {
-	c                   *s3.Client
-	bucket, key, region string
-	now                 func() time.Time // nil means time.Now
-}
-
-func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) error {
-	body, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-
-	_, err = s.c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket:      &s.bucket,
-		Key:         &s.key,
-		Body:        bytes.NewReader(body),
-		ContentType: aws.String("application/json"),
-		IfNoneMatch: ifNoneMatch,
-		IfMatch:     ifMatch,
-	})
-
-	return err
-}
-
 // Get returns the current lock and its ETag, or ErrNotHeld.
 func (s Store) Get(ctx context.Context) (*Lock, string, error) {
 	return s.get(ctx, false)
-}
-
-// ErrNotLock means an object exists but is not a dibs lock.
-var ErrNotLock = errors.New("object is not a dibs lock")
-
-// get reads the lock. In strict mode an object that is not lock JSON yields
-// ErrNotLock instead of being read as a legacy plain-text lock.
-func (s Store) get(ctx context.Context, strict bool) (*Lock, string, error) {
-	got, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &s.key})
-	if err != nil {
-		if IsCode(err, "NoSuchKey") {
-			return nil, "", ErrNotHeld
-		}
-
-		return nil, "", err
-	}
-
-	defer func() { _ = got.Body.Close() }()
-
-	b, err := io.ReadAll(got.Body)
-	if err != nil {
-		return nil, "", err
-	}
-
-	l, err := decode(b, strict)
-	if err != nil {
-		return nil, "", err
-	}
-
-	return l, aws.ToString(got.ETag), nil
-}
-
-// decode turns an object body into a Lock. In strict mode a body that is not
-// lock JSON yields ErrNotLock; otherwise it is read as a legacy plain-text lock.
-func decode(b []byte, strict bool) (*Lock, error) {
-	var l Lock
-	if json.Unmarshal(b, &l) != nil || (strict && l.Owner == "") {
-		if strict {
-			return nil, ErrNotLock
-		}
-
-		l = Lock{Owner: string(b)} // tolerate plain-text locks from older versions
-	}
-
-	return &l, nil
 }
 
 // TryAcquire makes one attempt. On success it returns nil, or the expired lock
@@ -202,6 +139,9 @@ func (s Store) TryAcquire(ctx context.Context, l Lock) (*Lock, error) {
 	return nil, err
 }
 
+// ErrNotLock means an object exists but is not a dibs lock.
+var ErrNotLock = errors.New("object is not a dibs lock")
+
 // Release deletes the lock if we own it (or force), and only if unchanged since read.
 // If the lock changes between the read and the delete, it is read again and
 // the result reported as if it had been read that way: ErrNotHeld if it is
@@ -220,7 +160,10 @@ func (s Store) Release(ctx context.Context, owner string, force bool) (*Lock, er
 			return cur, &HeldError{*cur}
 		}
 
-		_, err = s.c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &s.key, IfMatch: &etag})
+		_, err = s.c.DeleteObject(
+			ctx,
+			&s3.DeleteObjectInput{Bucket: &s.bucket, Key: &s.key, IfMatch: &etag},
+		)
 
 		switch {
 		case err == nil:
@@ -237,16 +180,19 @@ func (s Store) Release(ctx context.Context, owner string, force bool) (*Lock, er
 	return nil, ErrReleaseRace
 }
 
-// IsCode reports whether err is an AWS API error with one of the given codes.
-func IsCode(err error, codes ...string) bool {
-	var ae smithy.APIError
-	if errors.As(err, &ae) {
-		if slices.Contains(codes, ae.ErrorCode()) {
-			return true
+// decode turns an object body into a Lock. In strict mode a body that is not
+// lock JSON yields ErrNotLock; otherwise it is read as a legacy plain-text lock.
+func decode(b []byte, strict bool) (*Lock, error) {
+	var l Lock
+	if json.Unmarshal(b, &l) != nil || (strict && l.Owner == "") {
+		if strict {
+			return nil, ErrNotLock
 		}
+
+		l = Lock{Owner: string(b)} // tolerate plain-text locks from older versions
 	}
 
-	return false
+	return &l, nil
 }
 
 // CreateBucket creates the bucket in the store's region.
@@ -263,18 +209,15 @@ func (s Store) CreateBucket(ctx context.Context) error {
 	return err
 }
 
-// Entry is one lock found by List.
-type Entry struct {
-	Key  string
-	Lock Lock
-}
-
 // List returns every lock object under prefix (capped at 200), skipping
 // objects that are not dibs locks.
 func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 	var out []Entry
 
-	pg := s3.NewListObjectsV2Paginator(s.c, &s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &prefix})
+	pg := s3.NewListObjectsV2Paginator(
+		s.c,
+		&s3.ListObjectsV2Input{Bucket: &s.bucket, Prefix: &prefix},
+	)
 	for pg.HasMorePages() && len(out) < 200 {
 		page, err := pg.NextPage(ctx)
 		if err != nil {
@@ -300,8 +243,25 @@ func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 	return out, nil
 }
 
+// IsCode reports whether err is an AWS API error with one of the given codes.
+func IsCode(err error, codes ...string) bool {
+	var ae smithy.APIError
+	if errors.As(err, &ae) {
+		if slices.Contains(codes, ae.ErrorCode()) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // Renew restarts the lease clock (optionally with a new TTL) if we own the lock.
-func (s Store) Renew(ctx context.Context, owner string, ttl time.Duration, force bool) (*Lock, error) {
+func (s Store) Renew(
+	ctx context.Context,
+	owner string,
+	ttl time.Duration,
+	force bool,
+) (*Lock, error) {
 	cur, etag, err := s.Get(ctx)
 	if err != nil {
 		return nil, err
@@ -331,5 +291,56 @@ func (s Store) Renew(ctx context.Context, owner string, ttl time.Duration, force
 	return &n, nil
 }
 
+// Entry is one lock found by List.
+type Entry struct {
+	Key  string
+	Lock Lock
+}
+
 // At returns a Store pointed at a different lock key in the same bucket.
 func (s Store) At(key string) Store { s.key = key; return s }
+
+func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) error {
+	body, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+
+	_, err = s.c.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      &s.bucket,
+		Key:         &s.key,
+		Body:        bytes.NewReader(body),
+		ContentType: aws.String("application/json"),
+		IfNoneMatch: ifNoneMatch,
+		IfMatch:     ifMatch,
+	})
+
+	return err
+}
+
+// get reads the lock. In strict mode an object that is not lock JSON yields
+// ErrNotLock instead of being read as a legacy plain-text lock.
+func (s Store) get(ctx context.Context, strict bool) (*Lock, string, error) {
+	got, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &s.key})
+	if err != nil {
+		if IsCode(err, "NoSuchKey") {
+			return nil, "", ErrNotHeld
+		}
+
+		return nil, "", err
+	}
+
+	defer func() { _ = got.Body.Close() }()
+
+	b, err := io.ReadAll(got.Body)
+	if err != nil {
+		return nil, "", err
+	}
+
+	l, err := decode(b, strict)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return l, aws.ToString(got.ETag), nil
+}

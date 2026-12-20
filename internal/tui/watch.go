@@ -19,7 +19,8 @@ import (
 	"github.com/hachibu/dibs/internal/lock"
 )
 
-// First data row of the table, in screen rows (the dashboard runs full-screen, so clicks map to rows).
+// First data row of the table, in screen rows (the dashboard runs full-screen, so
+// clicks map to rows).
 const watchRowTop = 6
 
 // Locks taken from the dashboard get this lease.
@@ -45,7 +46,11 @@ func (k watchKeys) ShortHelp() []key.Binding {
 }
 
 func (k watchKeys) FullHelp() [][]key.Binding {
-	return [][]key.Binding{{k.up, k.down}, {k.acquire, k.release, k.renew}, {k.refresh, k.help, k.quit}}
+	return [][]key.Binding{
+		{k.up, k.down},
+		{k.acquire, k.release, k.renew},
+		{k.refresh, k.help, k.quit},
+	}
 }
 
 type (
@@ -67,13 +72,16 @@ type notice string
 
 func (n notice) Error() string { return string(n) }
 
-func ctx30() (context.Context, context.CancelFunc) { //nolint:gosec // the caller owns the cancel func
+//nolint:gosec // the caller owns the cancel func
+func ctx30() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
 
 // Watch runs the full-screen dashboard until the user quits.
 func Watch(st lock.Store, prefix, owner string) error {
-	_, err := tea.NewProgram(newWatchModel(st, prefix, owner), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+	m := newWatchModel(st, prefix, owner)
+	_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
+
 	return err
 }
 
@@ -111,7 +119,10 @@ type watchModel struct {
 }
 
 func newWatchModel(st lock.Store, prefix, owner string) watchModel {
-	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(purple)))
+	sp := spinner.New(
+		spinner.WithSpinner(spinner.MiniDot),
+		spinner.WithStyle(lipgloss.NewStyle().Foreground(purple)),
+	)
 	in := textinput.New()
 	in.Prompt = " acquire › "
 	in.PromptStyle = lipgloss.NewStyle().Foreground(pink).Bold(true)
@@ -126,6 +137,91 @@ func newWatchModel(st lock.Store, prefix, owner string) watchModel {
 }
 
 func (m watchModel) Init() tea.Cmd { return tea.Batch(m.sp.Tick, watchTick()) }
+
+func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.help.Width = msg.Width
+
+		return m, nil
+
+	case spinner.TickMsg:
+		var c tea.Cmd
+
+		m.sp, c = m.sp.Update(msg)
+
+		return m, c
+
+	case animTickMsg:
+		if m.anim == nil {
+			return m, nil
+		}
+
+		if m.anim.step(); m.anim.done() {
+			m.anim = nil
+			return m, nil
+		}
+
+		return m, animTick()
+
+	case watchTickMsg:
+		return m.onTick(msg)
+
+	case entriesMsg:
+		return m.onEntries(msg)
+	case actionMsg:
+		return m.onAction(msg)
+	case tea.MouseMsg:
+		return m.onMouse(msg)
+	case tea.KeyMsg:
+		return m.onKey(msg)
+	}
+
+	if m.inputting { // cursor blink etc.
+		var c tea.Cmd
+
+		m.input, c = m.input.Update(msg)
+
+		return m, c
+	}
+
+	return m, nil
+}
+
+func (m watchModel) View() string {
+	var b strings.Builder
+	b.WriteString("\n " + m.header() + "\n\n")
+
+	if m.anim != nil { // the padlock gets the whole screen for a moment
+		w := m.width
+		if w < 40 {
+			w = 80
+		}
+
+		pad := max((w-canvasW)/2, 0)
+
+		c := green
+		if m.captionErr {
+			c = red
+		}
+
+		b.WriteString(lipgloss.NewStyle().MarginLeft(pad).Render(m.anim.render()) + "\n\n")
+		b.WriteString(
+			lipgloss.NewStyle().MarginLeft(2).Foreground(c).Bold(true).Render(m.caption) + "\n",
+		)
+
+		return b.String()
+	}
+
+	m.writeContent(&b)
+	b.WriteString("\n")
+	m.writeStatus(&b)
+
+	b.WriteString(" " + m.help.View(m.keys) + "\n")
+
+	return b.String()
+}
 
 func (m watchModel) fetch() tea.Cmd {
 	return func() tea.Msg {
@@ -184,7 +280,11 @@ func (m *watchModel) move(d int) {
 
 func (m watchModel) acquireCmd(k string) tea.Cmd {
 	return m.act(func(ctx context.Context) actionMsg {
-		l := lock.Lock{Owner: m.owner, AcquiredAt: time.Now().UTC(), TTLSeconds: int(watchTTL.Seconds())}
+		l := lock.Lock{
+			Owner:      m.owner,
+			AcquiredAt: time.Now().UTC(),
+			TTLSeconds: int(watchTTL.Seconds()),
+		}
 		prev, err := m.st.At(k).TryAcquire(ctx, l)
 
 		var he *lock.HeldError
@@ -197,7 +297,10 @@ func (m watchModel) acquireCmd(k string) tea.Cmd {
 
 			return actionMsg{text: text, kind: kindLock, confetti: true}
 		case errors.As(err, &he):
-			return actionMsg{err: notice(fmt.Sprintf("%s is held by %s", k, he.Holder.Owner)), kind: kindRattle}
+			return actionMsg{
+				err:  notice(fmt.Sprintf("%s is held by %s", k, he.Holder.Owner)),
+				kind: kindRattle,
+			}
 		case errors.Is(err, lock.ErrRace):
 			return actionMsg{err: notice("the lock changed while acquiring, try again")}
 		}
@@ -221,57 +324,6 @@ func (m watchModel) releaseCmd(k string) tea.Cmd {
 	})
 }
 
-func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width, m.height = msg.Width, msg.Height
-		m.help.Width = msg.Width
-
-		return m, nil
-
-	case spinner.TickMsg:
-		var c tea.Cmd
-
-		m.sp, c = m.sp.Update(msg)
-
-		return m, c
-
-	case animTickMsg:
-		if m.anim == nil {
-			return m, nil
-		}
-
-		if m.anim.step(); m.anim.done() {
-			m.anim = nil
-			return m, nil
-		}
-
-		return m, animTick()
-
-	case watchTickMsg:
-		return m.onTick(msg)
-
-	case entriesMsg:
-		return m.onEntries(msg)
-	case actionMsg:
-		return m.onAction(msg)
-	case tea.MouseMsg:
-		return m.onMouse(msg)
-	case tea.KeyMsg:
-		return m.onKey(msg)
-	}
-
-	if m.inputting { // cursor blink etc.
-		var c tea.Cmd
-
-		m.input, c = m.input.Update(msg)
-
-		return m, c
-	}
-
-	return m, nil
-}
-
 func (m watchModel) header() string {
 	spin := " "
 	if m.fetching {
@@ -280,38 +332,6 @@ func (m watchModel) header() string {
 
 	return "🔒 " + gradientText("dibs watch", float64(m.tick)*0.02, purple, pink, cyan) + " " +
 		dimmed.Render("s3://"+m.st.Bucket()+"/"+m.prefix) + " " + spin
-}
-
-func (m watchModel) View() string {
-	var b strings.Builder
-	b.WriteString("\n " + m.header() + "\n\n")
-
-	if m.anim != nil { // the padlock gets the whole screen for a moment
-		w := m.width
-		if w < 40 {
-			w = 80
-		}
-
-		pad := max((w-canvasW)/2, 0)
-
-		c := green
-		if m.captionErr {
-			c = red
-		}
-
-		b.WriteString(lipgloss.NewStyle().MarginLeft(pad).Render(m.anim.render()) + "\n\n")
-		b.WriteString(lipgloss.NewStyle().MarginLeft(2).Foreground(c).Bold(true).Render(m.caption) + "\n")
-
-		return b.String()
-	}
-
-	m.writeContent(&b)
-	b.WriteString("\n")
-	m.writeStatus(&b)
-
-	b.WriteString(" " + m.help.View(m.keys) + "\n")
-
-	return b.String()
 }
 
 func (m watchModel) table() string {
@@ -371,7 +391,8 @@ func (m watchModel) table() string {
 			case row == table.HeaderRow:
 				return st.Bold(true).Foreground(purple)
 			case m.flashing(row):
-				return st.Bold(true).Foreground(blend(flashLevel(m.flashes[m.entries[row].Key], flashFor), rowText, flashHi))
+				return st.Bold(true).
+					Foreground(blend(flashLevel(m.flashes[m.entries[row].Key], flashFor), rowText, flashHi))
 			case row == m.cursor && col == 1:
 				return st.Bold(true).Foreground(pink)
 			case row == m.cursor:
@@ -578,7 +599,12 @@ func (m watchModel) writeContent(b *strings.Builder) {
 		art := glimmerLock(lockClosed, dim, m.tick)
 
 		msg := lipgloss.NewStyle().Foreground(green).Bold(true).Render("○ No locks")
-		b.WriteString(lipgloss.NewStyle().MarginLeft(1).Render(lipgloss.JoinHorizontal(lipgloss.Center, art, "  ", msg)) + "\n")
+		b.WriteString(
+			lipgloss.NewStyle().
+				MarginLeft(1).
+				Render(lipgloss.JoinHorizontal(lipgloss.Center, art, "  ", msg)) +
+				"\n",
+		)
 	default:
 		b.WriteString(m.table() + "\n")
 	}
@@ -588,7 +614,11 @@ func (m watchModel) writeContent(b *strings.Builder) {
 func (m watchModel) writeStatus(b *strings.Builder) {
 	switch {
 	case m.inputting:
-		b.WriteString(m.input.View() + dimmed.Render(fmt.Sprintf("   enter to acquire (lease %s) · esc cancels", lock.Dur(watchTTL))) + "\n")
+		b.WriteString(
+			m.input.View() + dimmed.Render(
+				fmt.Sprintf("   enter to acquire (lease %s) · esc cancels", lock.Dur(watchTTL)),
+			) + "\n",
+		)
 	case m.confirm != "":
 		who := ""
 		if e, ok := m.find(m.confirm); ok {
@@ -599,7 +629,15 @@ func (m watchModel) writeStatus(b *strings.Builder) {
 		}
 
 		ask := fmt.Sprintf("Release %s (held by %s)? ", m.confirm, who)
-		b.WriteString(" " + lipgloss.NewStyle().Bold(true).Foreground(amber).Render(ask) + dimmed.Render("[y/N]") + "\n")
+		b.WriteString(
+			" " + lipgloss.NewStyle().
+				Bold(true).
+				Foreground(amber).
+				Render(ask) +
+				dimmed.Render(
+					"[y/N]",
+				) + "\n",
+		)
 	case m.flash != "":
 		c := green
 		if m.flashErr {
@@ -653,7 +691,8 @@ func (m watchModel) withReleased(fresh []lock.Entry) []lock.Entry {
 	return out
 }
 
-// noteHandoffs lights up rows whose owner changed since the last refresh. The first load stays calm.
+// noteHandoffs lights up rows whose owner changed since the last refresh. The first
+// load stays calm.
 func (m watchModel) noteHandoffs(first bool) {
 	for _, e := range m.entries {
 		prev, seen := m.owners[e.Key]
