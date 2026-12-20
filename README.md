@@ -4,9 +4,11 @@ Call dibs on anything. A global mutex for scripts, teams, and AI agents, built o
 No server, no database: the lock is an object, and S3's conditional writes make sure only one
 caller can create it.
 
-![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
+## Demo
 
 Three agents run their tests against one shared dev database and wipe out each other's data, until `dibs run -k locks/devdb -- ./test.sh` makes them take turns.
+
+![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
 ## Install
 
