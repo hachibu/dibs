@@ -200,9 +200,9 @@ slots, not thousands.
 ### Caveat
 
 Expiry depends on clocks, so a holder that freezes for longer than its lease may still believe it
-holds the lock. `dibs run` stops COMMAND once it notices the lock is gone, but until then (about a
-third of a lease, plus the 10s grace for COMMAND to exit) both may run. For anything critical, also
-have the protected resource reject stale callers.
+holds the lock. `dibs run` stops COMMAND at the lease's deadline if no renewal got through, but
+until COMMAND exits (it gets a 10s grace) both may run. For anything critical, also have the
+protected resource reject stale callers.
 
 ## Development
 

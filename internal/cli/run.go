@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,6 +31,7 @@ type runner struct {
 	every  time.Duration // renewal interval; 0 means a third of the lease
 	grace  time.Duration // SIGTERM to SIGKILL
 	stderr io.Writer
+	asleep *atomic.Bool
 }
 
 // Run takes the lock, runs the command with your terminal attached, keeps the
@@ -151,10 +153,12 @@ func (r runner) release(st lock.Store, req Options, code int) int {
 	return code
 }
 
-// renewLoop renews the lease until ctx is done. A failed renewal is retried on
-// the next tick, unless the lock is gone, someone else holds it, or no renewal
-// has succeeded for a whole lease (by the Store's clock, from the acquired_at
-// last written): then it sends why on lost and returns.
+// renewLoop renews the lease until ctx is done, every interval (a third of the
+// lease by default) on the Store's clock. A failed renewal is retried an
+// interval later. It sends why on lost and returns if the lock is gone, if
+// someone else holds it, or at the deadline other clients go by: the
+// acquired_at last written, plus the TTL. It wakes at that deadline even
+// between renewals or while one is still waiting for S3.
 func (r runner) renewLoop(
 	ctx context.Context,
 	st lock.Store,
@@ -167,31 +171,32 @@ func (r runner) renewLoop(
 		every = held.TTL() / 3
 	}
 
-	if every <= 0 { // no lease to renew
+	if held.TTL() <= 0 || every <= 0 { // no lease to renew
 		<-ctx.Done()
 		return
 	}
 
-	t := time.NewTicker(every)
-	defer t.Stop()
+	deadline := held.AcquiredAt.Add(held.TTL())
+	next := held.AcquiredAt.Add(every)
 
 	for {
-		select {
-		case <-ctx.Done():
+		if !r.sleepUntil(ctx, st, earlier(next, deadline)) {
 			return
-		case <-t.C:
 		}
 
-		rctx, cancel := context.WithTimeout(ctx, renewTimeout)
-		n, err := st.Renew(rctx, req.Owner, req.TTL, false)
+		if !st.Now().Before(deadline) {
+			lost <- "expired" // no renewal got through in time
+			return
+		}
 
-		cancel()
+		n, err := r.renew(ctx, st, req, deadline, lost)
 
 		var he *lock.HeldError
 
 		switch {
-		case err == nil && n != nil:
-			held = *n
+		case err == nil:
+			deadline = n.AcquiredAt.Add(n.TTL())
+			next = n.AcquiredAt.Add(every)
 		case ctx.Err() != nil:
 			return
 		case errors.As(err, &he):
@@ -200,11 +205,85 @@ func (r runner) renewLoop(
 		case errors.Is(err, lock.ErrNotHeld):
 			lost <- "deleted"
 			return
-		case !st.Now().Before(held.AcquiredAt.Add(held.TTL())):
+		case errors.Is(err, errExpired): // renew has already said so
+			return
+		case !st.Now().Before(deadline):
 			lost <- "expired"
 			return
 		default:
 			_, _ = fmt.Fprintln(r.stderr, "dibs: lease renewal failed:", err)
+
+			next = st.Now().Add(every) // try again, unless the deadline comes first
 		}
 	}
+}
+
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+
+	return a
+}
+
+// sleepUntil waits until t on the Store's clock. It returns false if ctx is
+// done first.
+func (r runner) sleepUntil(ctx context.Context, st lock.Store, t time.Time) bool {
+	c, stop := st.After(t.Sub(st.Now()))
+	defer stop()
+
+	if r.asleep != nil {
+		r.asleep.Store(true)
+		defer r.asleep.Store(false)
+	}
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-c:
+		return true
+	}
+}
+
+var errExpired = errors.New("lease ran out while renewing")
+
+// renew renews the lock once. If the deadline passes on the Store's clock
+// first, it sends "expired" on lost right then, even though the request hasn't
+// returned, and gives up with errExpired.
+func (r runner) renew(
+	ctx context.Context,
+	st lock.Store,
+	req Options,
+	deadline time.Time,
+	lost chan<- string,
+) (*lock.Lock, error) {
+	ctx, cancel := context.WithTimeout(ctx, renewTimeout)
+	defer cancel()
+
+	type result struct {
+		n   *lock.Lock
+		err error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		n, err := st.Renew(ctx, req.Owner, req.TTL, false)
+		done <- result{n, err}
+	}()
+
+	expired, stop := st.After(deadline.Sub(st.Now()))
+	defer stop()
+
+	select {
+	case res := <-done:
+		return res.n, res.err
+	case <-expired:
+		lost <- "expired"
+	}
+
+	cancel()
+	<-done
+
+	return nil, errExpired
 }
