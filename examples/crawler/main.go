@@ -34,7 +34,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs"
+	"github.com/hachibu/dibs/pkg/dibs"
 )
 
 // out is where the crawl log and the site's tally go.
