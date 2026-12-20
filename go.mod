@@ -1,6 +1,6 @@
 module github.com/hachibu/dibs
 
-go 1.26.1
+go 1.26.12
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
