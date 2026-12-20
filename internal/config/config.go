@@ -3,6 +3,7 @@ package config
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +14,32 @@ import (
 // Path is where `init` saves the default bucket and its region.
 func Path() string {
 	h, _ := os.UserHomeDir()
+	return filepath.Join(h, ".dibs", "config.json")
+}
+
+// LegacyPath is where older versions kept the bucket, as "BUCKET REGION".
+func LegacyPath() string {
+	h, _ := os.UserHomeDir()
 	return filepath.Join(h, ".config", "dibs", "bucket")
+}
+
+type file struct {
+	Bucket string `json:"bucket"`
+	Region string `json:"region,omitempty"`
 }
 
 // Saved returns the saved default bucket and its region.
 func Saved() (string, string) {
-	b, _ := os.ReadFile(Path())
+	if b, err := os.ReadFile(Path()); err == nil {
+		var f file
+		if json.Unmarshal(b, &f) == nil {
+			return f.Bucket, f.Region
+		}
+
+		return "", ""
+	}
+
+	b, _ := os.ReadFile(LegacyPath())
 
 	f := strings.Fields(string(b))
 	switch len(f) {
@@ -49,7 +70,14 @@ func Save(name, region string) error {
 		return err
 	}
 
-	return os.WriteFile(Path(), []byte(name+" "+region+"\n"), 0o600)
+	b, err := json.MarshalIndent(file{Bucket: name, Region: region}, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	_ = os.Remove(LegacyPath())
+
+	return os.WriteFile(Path(), append(b, '\n'), 0o600)
 }
 
 func gitConfig(k string) string {

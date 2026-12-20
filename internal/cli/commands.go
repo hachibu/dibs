@@ -371,6 +371,7 @@ func Clean(st lock.Store, prefix string, force, yes bool) int {
 
 		if b.Name == config.DefaultBucket() && os.Getenv("DIBS_BUCKET") == "" {
 			_ = os.Remove(config.Path()) // the saved default no longer exists
+			_ = os.Remove(config.LegacyPath())
 		}
 	}
 
