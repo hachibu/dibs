@@ -4,10 +4,6 @@ Call dibs on anything. A global mutex for scripts, teams, and AI agents, built o
 No server, no database: the lock is an object, and S3's conditional writes make sure only one
 caller can create it.
 
-```sh
-dibs run -k locks/deploy -- ./deploy.sh   # waits its turn, runs, releases
-```
-
 ![dibs demo: four agents taking turns on one lock, then the watch dashboard](demo/demo.gif)
 
 <sub>Re-record from the repo root with `DIBS_BUCKET=<an existing bucket> vhs demo/demo.tape` (needs [vhs](https://github.com/charmbracelet/vhs)).</sub>
