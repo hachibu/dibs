@@ -55,6 +55,37 @@ so a holder that stalled past its lease can't delete the lock of whoever took ov
 One caveat: expiry depends on clocks, so a holder that freezes for longer than its lease may still
 believe it holds the lock. For anything critical, also have the protected resource reject stale callers.
 
+## Use it from Go
+
+dibs is also a Go package, so a program can take locks itself instead of going through the CLI:
+
+```sh
+go get github.com/hachibu/dibs
+```
+
+```go
+c, err := dibs.NewFromEnv(ctx) // usual AWS credentials; bucket from DIBS_BUCKET or `dibs init`
+
+// One at a time, anywhere. ctx is cancelled if the lease is lost.
+err = c.Mutex("locks/migrate").Do(ctx, migrate)
+
+// Or hold it yourself.
+lease, err := c.Mutex("locks/deploy", dibs.WithTTL(time.Minute)).TryLock(ctx) // ErrHeld if taken
+defer lease.Release(ctx)
+
+// Up to 4 at a time.
+err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
+
+// At most 10 per second, across every process (like golang.org/x/time/rate, but global).
+lim := c.RateLimiter("rate/partner-api", 10, time.Second)
+err = lim.Wait(ctx)
+```
+
+Leases default to 30s and are renewed in the background while you hold them. If renewal fails for a
+whole lease, or someone takes the lock over, `lease.Lost()` closes, and `Do` cancels your function's
+context with `ErrLeaseLost`. Already have an S3 client? Use `dibs.New(s3Client, bucket)`. Locks taken
+from Go and from the CLI are the same objects, so `dibs list` and `dibs watch` show both.
+
 ## More than one: semaphores and rate limits
 
 Give a key `--slots N` and it becomes a semaphore: up to N holders at once. Each slot is an ordinary
@@ -81,17 +112,17 @@ Waiters sleep until the oldest permit expires (plus a little jitter) instead of 
 
 ### Example: a crawler that shares one rate limit
 
-[`examples/crawler`](examples/crawler/main.go) is a small web crawler. Before each request, every
-worker takes a permit from the `crawl/<host>` semaphore, so all copies of it, on any machine, share one
+[`examples/crawler`](examples/crawler/main.go) is a small web crawler built on the Go package.
+Before each request, every worker waits on a `dibs.RateLimiter` for `crawl/<host>`, so all copies of it, on any machine, share one
 limit for that site. With no `-url` it crawls a built-in demo site that answers 429 when it's hit too
 fast:
 
 ```console
 $ go run ./examples/crawler -rate 2/1s -max 12
-  0.03s  w5  slot-1  200  http://127.0.0.1:39745/
-  0.07s  w2  slot-0  200  http://127.0.0.1:39745/page/5
-  1.05s  w3  slot-1  200  http://127.0.0.1:39745/page/7
-  1.07s  w0  slot-0  200  http://127.0.0.1:39745/page/1
+  0.03s  w5  200  http://127.0.0.1:39745/
+  0.07s  w2  200  http://127.0.0.1:39745/page/5
+  1.05s  w3  200  http://127.0.0.1:39745/page/7
+  1.07s  w0  200  http://127.0.0.1:39745/page/1
   ...
 demo site, per second (limit 2 per 1s):
     0s  ██

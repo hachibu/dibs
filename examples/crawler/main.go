@@ -1,9 +1,8 @@
 // Command crawler is a small web crawler that shares one rate limit with every
 // other copy of itself, on any machine, through a dibs semaphore in S3.
 //
-// Each request first takes a permit from a semaphore with N slots whose leases
-// last one window and are never released. A slot only frees up when its lease
-// runs out, so across all crawlers at most N requests start per window.
+// Each request first waits on a dibs.RateLimiter, so across all crawlers at
+// most N requests start per window.
 //
 // With no -url it crawls a built-in demo site that answers 429 Too Many
 // Requests when it's hit faster than the limit, and prints a per-second tally.
@@ -23,7 +22,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,7 +34,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/hachibu/dibs/internal/lock"
+	"github.com/hachibu/dibs"
 )
 
 // out is where the crawl log and the site's tally go.
@@ -128,24 +126,18 @@ var (
 	errRate     = errors.New("want N/DURATION like 5/10s, with a whole number of seconds")
 )
 
-// limiter blocks until this worker may send one request.
+// limiter blocks until one more request may go out.
 type limiter interface {
-	Wait(ctx context.Context, worker int) (string, error)
+	Wait(ctx context.Context) error
 }
 
 type noLimit struct{}
 
-func (noLimit) Wait(context.Context, int) (string, error) { return "-", nil }
+func (noLimit) Wait(context.Context) error { return nil }
 
-// dibsLimiter takes a permit from a dibs semaphore and never gives it back:
-// the permit's lease is the rate window.
-type dibsLimiter struct {
-	sem    lock.Semaphore
-	window time.Duration
-	owner  string
-}
-
-func newDibsLimiter(bucket, key string, n int, window time.Duration) (*dibsLimiter, error) {
+// newDibsLimiter is the whole integration: a dibs.RateLimiter shared by every
+// crawler that uses the same bucket and key.
+func newDibsLimiter(bucket, key string, n int, window time.Duration) (*dibs.RateLimiter, error) {
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		return nil, err
@@ -156,45 +148,9 @@ func newDibsLimiter(bucket, key string, n int, window time.Duration) (*dibsLimit
 	}
 
 	host, _ := os.Hostname()
-	st := lock.NewStore(s3.NewFromConfig(cfg), bucket, key, cfg.Region)
+	c := dibs.New(s3.NewFromConfig(cfg), bucket, dibs.WithOwner(fmt.Sprintf("crawler@%s (pid %d)", host, os.Getpid())))
 
-	return &dibsLimiter{
-		sem:    lock.NewSemaphore(st, n),
-		window: window,
-		owner:  fmt.Sprintf("crawler@%s (pid %d)", host, os.Getpid()),
-	}, nil
-}
-
-func (d *dibsLimiter) Wait(ctx context.Context, worker int) (string, error) {
-	for {
-		l := lock.Lock{
-			Owner:      fmt.Sprintf("%s w%d", d.owner, worker),
-			AcquiredAt: time.Now().UTC(),
-			TTLSeconds: int(d.window.Seconds()),
-		}
-
-		slot, _, err := d.sem.TryAcquire(ctx, l)
-
-		var full *lock.FullError
-		switch {
-		case err == nil:
-			return fmt.Sprintf("slot-%d", slot), nil
-		case errors.Is(err, lock.ErrRace):
-			continue // someone grabbed the slot we were looking at; look again
-		case errors.As(err, &full):
-			// Sleep until the oldest permit expires, plus jitter so waiters
-			// across machines don't all stampede S3 at the same instant.
-			wait := full.NextFree() + time.Duration(rand.Int64N(int64(150*time.Millisecond))) //nolint:gosec // jitter
-
-			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-		default:
-			return "", err
-		}
-	}
+	return c.RateLimiter(key, n, window), nil
 }
 
 type crawler struct {
@@ -238,7 +194,7 @@ func (c *crawler) fetch(worker int, page string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	slot, err := c.lim.Wait(ctx, worker)
+	err := c.lim.Wait(ctx)
 	if err != nil {
 		log.Printf("w%d limiter: %v", worker, err)
 		return
@@ -256,7 +212,7 @@ func (c *crawler) fetch(worker int, page string) {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 
-	_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %-7s %d  %s\n", time.Since(c.t0).Seconds(), worker, slot, resp.StatusCode, page)
+	_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %d  %s\n", time.Since(c.t0).Seconds(), worker, resp.StatusCode, page)
 
 	if resp.StatusCode != http.StatusOK {
 		return
