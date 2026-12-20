@@ -5,7 +5,7 @@ GOVULNCHECK_VERSION ?= v1.11.0
 ACTIONLINT_VERSION ?= v1.7.12
 
 .DEFAULT_GOAL := help
-.PHONY: help test unit integration fuzz lint nilaway actionlint vuln check
+.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -26,11 +26,17 @@ endif
 	go test -tags integration -count=1 ./internal/lock -run Contract -dibs.bucket $(BUCKET)
 
 fuzz: ## Fuzz every target for FUZZTIME (default 30s)
-	go test ./cmd/dibs -run '^$$' -fuzz '^FuzzParseWithKey$$' -fuzztime $(FUZZTIME)
-	go test ./internal/config -run '^$$' -fuzz '^FuzzParseLegacy$$' -fuzztime $(FUZZTIME)
-	go test ./internal/config -run '^$$' -fuzz '^FuzzParseJSON$$' -fuzztime $(FUZZTIME)
-	go test ./internal/lock -run '^$$' -fuzz '^FuzzDecode$$' -fuzztime $(FUZZTIME)
-	go test ./internal/lock -run '^$$' -fuzz '^FuzzRoundTrip$$' -fuzztime $(FUZZTIME)
+	$(MAKE) fuzz-one PKG=./cmd/dibs FUZZ=FuzzParseWithKey
+	$(MAKE) fuzz-one PKG=./internal/config FUZZ=FuzzParseLegacy
+	$(MAKE) fuzz-one PKG=./internal/config FUZZ=FuzzParseJSON
+	$(MAKE) fuzz-one PKG=./internal/lock FUZZ=FuzzDecode
+	$(MAKE) fuzz-one PKG=./internal/lock FUZZ=FuzzRoundTrip
+
+fuzz-one: ## Fuzz one target for FUZZTIME (needs PKG=./path and FUZZ=FuzzName)
+ifeq ($(and $(PKG),$(FUZZ)),)
+	$(error PKG and FUZZ are required, e.g. make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode)
+endif
+	go test $(PKG) -run '^$$' -fuzz '^$(FUZZ)$$' -fuzztime $(FUZZTIME)
 
 lint: ## golangci-lint, nilaway, actionlint and go mod tidy check
 	golangci-lint run ./...
