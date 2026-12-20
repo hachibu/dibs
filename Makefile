@@ -3,9 +3,11 @@ FUZZTIME ?= 30s
 NILAWAY_VERSION ?= v0.0.0-20261219224529-b6c9e6a8ff7a
 GOVULNCHECK_VERSION ?= v1.11.0
 ACTIONLINT_VERSION ?= v1.7.12
+# golang.org/x/exp has no tagged releases; pin the pseudo-version of a known-good commit.
+GORELEASE_VERSION ?= v0.0.0-20261218190411-d2ce13eaf1d9
 
 .DEFAULT_GOAL := help
-.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln check
+.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln api check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -52,5 +54,16 @@ vuln: ## Known-vulnerability scan (govulncheck); needs network, not part of lint
 
 actionlint: ## Lint the GitHub Actions workflows (rhysd/actionlint)
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+
+api: ## gorelease: VERSION must be a valid bump for the API changes since the latest tag
+	@base=$$(git tag --list 'v*' --sort=-v:refname | head -n1); \
+	version=$$(tr -d '[:space:]' < VERSION); \
+	if [ -z "$$version" ]; then echo "api: VERSION is empty" >&2; exit 1; fi; \
+	if [ "$$version" = "$$base" ]; then \
+		echo "api: VERSION is $$version, the latest tag; bump it to compare the API" >&2; exit 1; \
+	fi; \
+	if [ -z "$$base" ]; then echo "api: no v* tag found (git fetch --tags?); checking VERSION alone"; fi; \
+	echo "api: $${base:-none} -> $$version"; \
+	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
 
 check: lint test ## Lint and test (run before pushing)
