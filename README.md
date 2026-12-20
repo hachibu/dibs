@@ -6,14 +6,27 @@ can. No server, no database: a lock is a tiny file in S3, and S3 only lets one o
 
 ## Demos
 
-### A shared dev database
+### Mutex: one at a time
+
+#### A shared dev database
 
 Three agents, one shared dev database, zero manners: they trample each other's test data until
 `dibs run locks/devdb -- ./test.sh` teaches them to take turns.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
-### Limiting concurrency
+#### A lock per board
+
+Two RISC-V boards, four agents, two agents per board. Flashing blind, the agents on the same board
+overwrite each other's firmware and the tests fail. Give each board its own lock
+(`dibs run boards/riscv-0 -- ./flash.sh riscv-0 blinky`) and the two agents on a board take
+turns, while the other board is flashed at the same time.
+
+![Four agents share two boards: without locks they flash over each other, with a lock per board they take turns](demo/boards/boards.gif)
+
+### Semaphore: up to N at a time
+
+#### Limiting concurrency
 
 Three crawlers, one website that can only handle 2 requests at the same time. With no limit they
 swamp it and most requests get a 503. Make every request take a slot of a shared 2-slot semaphore
@@ -21,15 +34,6 @@ swamp it and most requests get a 503. Make every request take a slot of a shared
 where. The code is in [`examples/crawler`](examples/crawler/main.go).
 
 ![Three crawlers hit one site: without a limit most requests get a 503, with a shared dibs semaphore the site never sees more than 2 at once](demo/crawler/crawler.gif)
-
-### A lock per board
-
-Two RISC-V boards, four agents, two agents per board. Flashing blind, the agents on the same board
-overwrite each other's firmware and the tests fail. Give each board its own lock
-(`dibs run boards/riscv-0 -- ./flash.sh riscv-0 firmware.bin`) and the two agents on a board take
-turns, while the other board is flashed at the same time.
-
-![Four agents share two boards: without locks they flash over each other, with a lock per board they take turns](demo/boards/boards.gif)
 
 ## Usage
 
