@@ -29,6 +29,7 @@ this file covers how to change it.
 | `make api` | gorelease against the latest tag: lists API changes and fails unless `VERSION` is a valid bump for them (enforced from v1). Needs a clean working tree (commit first). |
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
+| `make tla` | TLC on the TLA+ spec of the mutex protocol (`spec/`, see its README). Needs Java 11+; runs in CI, not in pre-commit. |
 | `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. CI runs it nightly and on pushes to `main` once configured (see `docs/ci-aws-setup.md`). |
 
 Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
