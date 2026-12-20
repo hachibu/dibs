@@ -4,14 +4,19 @@
 // engine (and our in-process fake S3) assumes: conditional creates, conditional
 // overwrites and conditional deletes, and the error codes they fail with.
 //
-// Run it against a bucket you own:
+// Without -dibs.bucket it runs against the in-process fake S3, so it needs no
+// credentials and runs as part of `make test`:
+//
+//	go test -tags integration ./internal/lock -run Contract
+//
+// With -dibs.bucket it runs against a real bucket you own:
 //
 //	go test -tags integration ./internal/lock -run Contract -dibs.bucket YOUR_BUCKET
 //
-// Credentials, region and endpoint come from the standard AWS config, so
+// Credentials, region and endpoint then come from the standard AWS config, so
 // AWS_ENDPOINT_URL_S3 points it at another S3-compatible server too.
 //
-// It creates a few small objects under dibs-contract-test/<random>/ in the
+// Against a real bucket it creates a few small objects under dibs-contract-test/<random>/ in the
 // bucket and deletes everything under that prefix when it finishes, even on
 // failure. The bucket needs s3:PutObject, GetObject, DeleteObject and ListBucket.
 package lock_test
@@ -23,6 +28,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -31,13 +37,15 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
+	"github.com/hachibu/dibs/internal/fakes3"
 	"github.com/hachibu/dibs/internal/lock"
 )
 
-var bucketFlag = flag.String("dibs.bucket", "", "real S3 bucket for the contract test")
+var bucketFlag = flag.String("dibs.bucket", "", "real S3 bucket for the contract test (empty: use the in-memory fake)")
 
 // contractEnv is a client plus a private key prefix in the real bucket.
 type contractEnv struct {
@@ -54,27 +62,47 @@ func (e contractEnv) store(key string) lock.Store {
 func newContractEnv(t *testing.T) contractEnv {
 	t.Helper()
 
-	if *bucketFlag == "" {
-		t.Skip("set -dibs.bucket to run the contract test against a real S3 bucket")
-	}
-
 	ctx := context.Background()
 
-	cfg, err := config.LoadDefaultConfig(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	var (
+		c      *s3.Client
+		bucket = *bucketFlag
+		region string
+	)
 
-	c := s3.NewFromConfig(cfg, func(o *s3.Options) {
-		// Custom endpoints (MinIO, the fake) usually need path-style addressing.
-		o.UsePathStyle = os.Getenv("AWS_ENDPOINT_URL_S3") != ""
-	})
+	if bucket == "" {
+		srv := httptest.NewServer(fakes3.New())
+		t.Cleanup(srv.Close)
+
+		t.Logf("contract test against: in-memory fake")
+
+		bucket, region = "contract-test", "us-east-1"
+		c = s3.New(s3.Options{
+			Region:       region,
+			BaseEndpoint: aws.String(srv.URL),
+			UsePathStyle: true,
+			Credentials:  credentials.NewStaticCredentialsProvider("dummy", "dummy", ""),
+		})
+	} else {
+		cfg, err := config.LoadDefaultConfig(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		t.Logf("contract test against: real S3 bucket %s", bucket)
+
+		region = cfg.Region
+		c = s3.NewFromConfig(cfg, func(o *s3.Options) {
+			// Custom endpoints (MinIO) usually need path-style addressing.
+			o.UsePathStyle = os.Getenv("AWS_ENDPOINT_URL_S3") != ""
+		})
+	}
 
 	e := contractEnv{
 		c:      c,
-		bucket: *bucketFlag,
+		bucket: bucket,
 		prefix: "dibs-contract-test/" + rand.Text() + "/",
-		region: cfg.Region,
+		region: region,
 	}
 
 	t.Cleanup(func() { e.deleteAll(t) })
@@ -112,12 +140,6 @@ func apiCode(err error) string {
 	}
 
 	return fmt.Sprint(err)
-}
-
-func isHeld(err error) bool {
-	var he *lock.HeldError
-
-	return errors.As(err, &he)
 }
 
 func fresh(owner string) lock.Lock {

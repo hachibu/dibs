@@ -191,3 +191,17 @@ slots, not thousands.
 
 Expiry depends on clocks, so a holder that freezes for longer than its lease may still believe it
 holds the lock. For anything critical, also have the protected resource reject stale callers.
+
+## Development
+
+```sh
+make test                      # all offline tests: race detector, property tests, fuzz seeds, contract test on the fake S3
+make check                     # lint plus make test; run before pushing
+make fuzz FUZZTIME=1m          # fuzz every target (default 30s each)
+make test BUCKET=my-bucket     # also run the contract test against a real bucket
+make integration BUCKET=my-bucket  # only the real-bucket contract test
+pre-commit install             # run make test and the linters before each commit
+```
+
+The real-bucket run needs AWS credentials. It creates and removes objects under a unique prefix
+`dibs-contract-test/` in the bucket.

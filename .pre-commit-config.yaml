@@ -22,15 +22,15 @@ repos:
         language: system
         types: [go]
         pass_filenames: false
+      - id: make-test
+        name: make test (unit, race, model, fuzz seeds, contract on fake)
+        entry: make test
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: go-mod-tidy
         name: go.mod is tidy
         entry: go mod tidy -diff
         language: system
         files: ^go\.(mod|sum)$|\.go$
-        pass_filenames: false
-      - id: go-test-race
-        name: go test -race (data race detector)
-        entry: go test -race -count=1 ./...
-        language: system
-        types: [go]
         pass_filenames: false
