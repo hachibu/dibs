@@ -15,8 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Dependabot PR needs no version bump
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        run: |
+          echo "::notice::Dependabot PR: no version bump needed; this update ships with the next release"
       - uses: actions/checkout@v5
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         with:
           fetch-depth: 0
       - name: VERSION is bumped
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
         run: .github/scripts/check-version-bump.sh "origin/${{ github.base_ref }}"
