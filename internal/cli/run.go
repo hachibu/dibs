@@ -17,8 +17,12 @@ import (
 
 // Run takes the lock, runs the command with your terminal attached, keeps the
 // lease renewed, then releases. It exits with the command's exit code.
+//
+// With --slots, st becomes whichever slot was won. With --rate the permit is
+// neither renewed nor released: it simply expires at the end of its window.
 func Run(st lock.Store, req Options) int {
-	if code := Acquire(st, req, os.Stderr); code != 0 {
+	st, code := acquire(st, req, os.Stderr)
+	if code != 0 {
 		return code
 	}
 
@@ -35,8 +39,6 @@ func Run(st lock.Store, req Options) int {
 
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
-
-	var code int
 
 	err := cmd.Start()
 	if err != nil {
@@ -76,6 +78,10 @@ func Run(st lock.Store, req Options) int {
 		code = exitCode(err)
 	}
 
+	if req.Rate {
+		return code // the permit stays until its window ends; that's what limits the rate
+	}
+
 	ctx, cancel := ctx30()
 	defer cancel()
 
@@ -93,6 +99,10 @@ func Run(st lock.Store, req Options) int {
 }
 
 func renewLoop(st lock.Store, req Options, stop <-chan struct{}) {
+	if req.Rate {
+		return // a rate permit must run out on schedule, never be extended
+	}
+
 	t := time.NewTicker(req.TTL / 3)
 	defer t.Stop()
 

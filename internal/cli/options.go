@@ -13,4 +13,6 @@ type Options struct {
 	Prefix  string
 	Share   bool     // run: publish the command and its recent output for `watch`
 	Argv    []string // run: the command
+	Slots   int      // > 0: treat the key as a semaphore with this many slots
+	Rate    bool     // --rate: permits are never released; each lasts TTL, so Slots per TTL
 }

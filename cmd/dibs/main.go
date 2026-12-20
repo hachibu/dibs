@@ -6,10 +6,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"runtime/debug"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -51,13 +54,18 @@ const usage = `usage: dibs <acquire|release|run|status|list|renew|init|clean|wat
   --force       release/renew: act on a lock owned by someone else
   -p PREFIX     list/watch: key prefix (default locks/); clean: bucket-name prefix (default dibs-)
   --yes         clean: skip the confirmation prompt
+  --slots N     acquire/run/release/renew/status: treat the key as a semaphore
+                with N slots, so up to N holders at once
+  --rate N/D    acquire/run: allow at most N acquisitions per D (e.g. 5/10s, 1/s).
+                Sets --slots N and --ttl D; permits aren't released, they expire
   --share       run: publish the command and its recent output so watch can show it
   --no-anim     watch: skip the animations
 
 acquire  take the lock (exit 1 if held)       release  drop it
 run      acquire, run COMMAND, release; exits with COMMAND's exit code. The lease
          (default 5m) renews while it runs, and your terminal stays attached.
-status   exit 0 if free, 1 if held            list     show all locks under -p
+status   exit 0 if free, 1 if held (--slots: if any slot is free)
+list     show all locks under -p
 renew    restart the lease                    init     create the bucket and save it as default
 clean    delete buckets named PREFIX* (non-empty ones are skipped unless --force)
 watch    live full-screen dashboard: select with arrows or mouse, a acquire, r release, n renew
@@ -135,6 +143,11 @@ func parseArgs(cmd string, args []string) settings {
 	fs.BoolVar(&c.noAnim, "no-anim", false, "")
 	fs.BoolVar(&c.opts.Share, "share", false, "")
 	fs.BoolVar(&c.opts.Force, "force", false, "")
+	fs.IntVar(&c.opts.Slots, "slots", 0, "")
+
+	var rate string
+
+	fs.StringVar(&rate, "rate", "", "")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
 	_ = fs.Parse(args) // ExitOnError: it exits on failure
@@ -142,6 +155,19 @@ func parseArgs(cmd string, args []string) settings {
 	c.explicit = map[string]bool{}
 
 	fs.Visit(func(f *flag.Flag) { c.explicit[f.Name] = true })
+
+	if rate != "" {
+		n, window, err := parseRate(rate)
+		if err != nil {
+			exitf(2, "--rate: %v\n", err)
+		}
+
+		c.opts.Slots, c.opts.TTL, c.opts.Rate = n, window, true
+	}
+
+	if c.opts.Slots < 0 {
+		exitf(2, "--slots must be positive\n")
+	}
 
 	if c.opts.Owner == "" {
 		c.opts.Owner = dibsconfig.DefaultOwner()
@@ -171,6 +197,37 @@ func parseArgs(cmd string, args []string) settings {
 	}
 
 	return c
+}
+
+var errRate = errors.New("want N/DURATION like 5/10s, with a whole number of seconds")
+
+// parseRate reads N/D: "5/10s", "100/1m", or "2/s" (a bare unit means one of it).
+// Leases are stored in whole seconds, so D must be a whole number of seconds.
+func parseRate(s string) (int, time.Duration, error) {
+	ns, ds, ok := strings.Cut(s, "/")
+	if !ok {
+		return 0, 0, fmt.Errorf("%w, got %q", errRate, s)
+	}
+
+	n, err := strconv.Atoi(ns)
+	if err != nil || n < 1 {
+		return 0, 0, fmt.Errorf("%w; N must be a positive integer, got %q", errRate, ns)
+	}
+
+	if ds != "" && !strings.ContainsAny(ds[:1], "0123456789") {
+		ds = "1" + ds
+	}
+
+	d, err := time.ParseDuration(ds)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	if d < time.Second || d%time.Second != 0 {
+		return 0, 0, fmt.Errorf("%w; the window must be whole seconds, got %s", errRate, d)
+	}
+
+	return n, d, nil
 }
 
 const noRegionHelp = `dibs: no AWS region is set.
@@ -234,7 +291,7 @@ func dispatch(cmd string, st lock.Store, c settings) int {
 	case cmdRun:
 		return cli.Run(st, c.opts)
 	case "status":
-		return cli.Status(st)
+		return cli.Status(st, c.opts)
 	case "list":
 		return cli.List(st, c.opts.Prefix)
 	case "renew":
