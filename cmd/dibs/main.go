@@ -47,7 +47,10 @@ const usage = `usage: dibs <acquire|release|status|renew> KEY [flags]
 KEY names the lock, e.g. deploy. Flags can go before or after it.
 
   -b BUCKET     S3 bucket (default: the one saved by init)
-  -o OWNER      who you are (default: git user.email, then user.name, then user@host)
+  -o OWNER      who you are (default: git user.email, else user.name, plus this machine's
+                short hostname, e.g. "ray@example.com (laptop)"; else user@host). An OWNER
+                you pass is used as is: don't share one across machines, or one machine
+                could renew or release a lock another took over
   --ttl D       acquire/renew: lease length, e.g. 5m; an expired lock can be taken over
   --wait        acquire: keep retrying until the lock is free
   --timeout D   acquire --wait: give up after this long

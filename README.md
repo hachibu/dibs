@@ -58,6 +58,10 @@ dibs list                      # who holds what
 dibs watch                     # a live dashboard of the same
 ```
 
+Locks are taken in your name: your git email (or name) and this machine's hostname, as in
+`ray@example.com (laptop)`, so the same person on two machines gets two names. `-o OWNER` sets
+it yourself; keep it unique per machine, since `renew` and `release` check only the name.
+
 ### Go SDK
 
 dibs is also a Go package, so a program can take locks itself instead of going through the CLI:

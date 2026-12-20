@@ -99,15 +99,33 @@ func gitConfig(k string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// DefaultOwner is your git identity, falling back to user@host.
+// DefaultOwner is your git identity and this machine's short hostname, as in
+// "ray@example.com (laptop)", falling back to user@host. The hostname keeps the
+// name unique per machine: lock ownership is checked by name only, so two
+// machines sharing one name could renew or release each other's lock after a
+// takeover (NoStaleDelete in spec/README.md).
 func DefaultOwner() string {
+	host, _ := os.Hostname()
+
+	return defaultOwner(gitConfig, os.Getenv("USER"), host)
+}
+
+// defaultOwner is DefaultOwner with git, $USER and the hostname passed in.
+func defaultOwner(git func(string) string, user, host string) string {
+	short, _, _ := strings.Cut(host, ".")
+
 	for _, k := range []string{"user.email", "user.name"} {
-		if v := gitConfig(k); v != "" {
+		v := git(k)
+
+		switch {
+		case v == "":
+			continue
+		case short == "":
 			return v
+		default:
+			return v + " (" + short + ")"
 		}
 	}
 
-	host, _ := os.Hostname()
-
-	return os.Getenv("USER") + "@" + host
+	return user + "@" + host
 }
