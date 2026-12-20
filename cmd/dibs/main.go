@@ -62,7 +62,9 @@ KEY names the lock, e.g. deploy. Flags can go before or after it.
 
 acquire  take the lock (exit 1 if held)       release  drop it
 run      acquire, run COMMAND, release; exits with COMMAND's exit code. The lease
-         (default 5m) renews while it runs, and your terminal stays attached.
+         (default 5m) renews while it runs, and your terminal stays attached. If
+         the lock is lost (taken over, deleted, or not renewed for a whole lease),
+         run stops COMMAND (SIGTERM, then SIGKILL after 10s) and exits 75.
 status   exit 0 if free, 1 if held (--slots: if any slot is free)
 list     show all locks under -p
 renew    restart the lease                    init     create the bucket and save it as default

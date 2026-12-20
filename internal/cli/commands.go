@@ -46,7 +46,7 @@ func exitCode(err error) int {
 
 // Acquire tries once, or keeps retrying with --wait. Messages go to out.
 func Acquire(st lock.Store, req Options, out io.Writer) int {
-	_, code := acquire(st, req, out)
+	_, _, code := acquire(st, req, out)
 	return code
 }
 
@@ -92,13 +92,14 @@ func acquiredText(got lock.Store, req Options, prev *lock.Lock) string {
 	return msg
 }
 
-func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
+// acquire returns the Store won (the slot, for a semaphore) and the lock written there.
+func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, lock.Lock, int) {
 	start, announced := time.Now(), false
 
 	for {
 		l := lock.Lock{
 			Owner:      req.Owner,
-			AcquiredAt: time.Now().UTC(),
+			AcquiredAt: st.Now().UTC(),
 			TTLSeconds: int(req.TTL.Seconds()),
 		}
 		got, prev, err := tryOnce(st, req, l)
@@ -114,7 +115,7 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 		case err == nil:
 			_, _ = fmt.Fprintln(out, acquiredText(got, req, prev))
 
-			return got, 0
+			return got, l, 0
 		case errors.Is(err, lock.ErrRace):
 			continue
 		case errors.As(err, &he):
@@ -126,15 +127,15 @@ func acquire(st lock.Store, req Options, out io.Writer) (lock.Store, int) {
 				wait = d + jitter() // a permit frees up sooner than the next poll
 			}
 		default:
-			return st, errf("%v", err)
+			return st, l, errf("%v", err)
 		}
 
 		if !req.Wait {
-			return st, errf("%s: %s", st.Key(), who)
+			return st, l, errf("%s: %s", st.Key(), who)
 		}
 
 		if req.Timeout > 0 && time.Since(start) > req.Timeout {
-			return st, errf(
+			return st, l, errf(
 				"timed out after %s waiting for %s",
 				lock.Dur(time.Since(start)),
 				st.Key(),
