@@ -51,7 +51,8 @@ const usage = `usage: dibs <acquire|release|run|status|list|renew|init|clean|wat
   --force       release/renew: act on a lock owned by someone else
   -p PREFIX     list/watch: key prefix (default locks/); clean: bucket-name prefix (default dibs-)
   --yes         clean: skip the confirmation prompt
-  --slots N     acquire/run/release/renew/status: treat the key as a semaphore
+  --slots N, -n N
+                acquire/run/release/renew/status: treat the key as a semaphore
                 with N slots, so up to N holders at once
   --share       run: publish the command and its recent output so watch can show it
   --no-anim     watch: skip the animations
@@ -139,6 +140,7 @@ func parseArgs(cmd string, args []string) settings {
 	fs.BoolVar(&c.opts.Share, "share", false, "")
 	fs.BoolVar(&c.opts.Force, "force", false, "")
 	fs.IntVar(&c.opts.Slots, "slots", 0, "")
+	fs.IntVar(&c.opts.Slots, "n", 0, "") // short for --slots
 
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
@@ -149,7 +151,7 @@ func parseArgs(cmd string, args []string) settings {
 	fs.Visit(func(f *flag.Flag) { c.explicit[f.Name] = true })
 
 	if c.opts.Slots < 0 {
-		exitf(2, "--slots must be positive\n")
+		exitf(2, "--slots (-n) must be positive\n")
 	}
 
 	if c.opts.Owner == "" {
