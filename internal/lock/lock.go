@@ -66,7 +66,8 @@ func (e *HeldError) Error() string { return "lock held by " + e.Holder.Owner }
 type Store struct {
 	c                   *s3.Client
 	bucket, key, region string
-	now                 func() time.Time // nil means time.Now
+	now                 func() time.Time                                    // nil means time.Now
+	after               func(time.Duration) (<-chan time.Time, func() bool) // nil: time.NewTimer
 }
 
 // NewStore points a Store at one lock key in a bucket.
@@ -86,6 +87,25 @@ func (s Store) Now() time.Time {
 	}
 
 	return time.Now()
+}
+
+// WithTimers returns a Store whose After uses after instead of time.NewTimer,
+// so tests can fire the timers of a fake clock (pass it with WithClock too).
+func (s Store) WithTimers(after func(time.Duration) (<-chan time.Time, func() bool)) Store {
+	s.after = after
+	return s
+}
+
+// After returns a channel that receives once d has passed on the Store's
+// clock, and a function that stops the timer (see time.Timer.Stop).
+func (s Store) After(d time.Duration) (<-chan time.Time, func() bool) {
+	if s.after != nil {
+		return s.after(d)
+	}
+
+	t := time.NewTimer(d)
+
+	return t.C, t.Stop
 }
 
 // Bucket is the S3 bucket holding the locks.

@@ -27,7 +27,7 @@ func (s *Semaphore) TryAcquire(ctx context.Context) (*Lease, error) {
 	owner := s.c.leaseOwner()
 
 	for {
-		st, n, err := s.try(ctx, owner)
+		g, err := s.try(ctx, owner)
 		if errors.Is(err, lock.ErrRace) {
 			continue
 		}
@@ -36,7 +36,7 @@ func (s *Semaphore) TryAcquire(ctx context.Context) (*Lease, error) {
 			return nil, err
 		}
 
-		return newLease(ctx, st, owner, s.o.ttl, n), nil
+		return newLease(ctx, g), nil
 	}
 }
 
@@ -44,19 +44,16 @@ func (s *Semaphore) TryAcquire(ctx context.Context) (*Lease, error) {
 func (s *Semaphore) Acquire(ctx context.Context) (*Lease, error) {
 	owner := s.c.leaseOwner()
 
-	var slot int
-
-	st, err := waitFor(ctx, s.c.poll, func(ctx context.Context) (lock.Store, error) {
-		st, n, err := s.try(ctx, owner)
-		slot = n
-
-		return st, err
-	})
+	g, err := waitFor(
+		ctx,
+		s.c.poll,
+		func(ctx context.Context) (grant, error) { return s.try(ctx, owner) },
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	return newLease(ctx, st, owner, s.o.ttl, slot), nil
+	return newLease(ctx, g), nil
 }
 
 // Do waits for a slot, runs fn, and releases the slot. fn's context is
@@ -70,11 +67,13 @@ func (s *Semaphore) Do(ctx context.Context, fn func(context.Context) error) erro
 	return do(ctx, l, fn)
 }
 
-func (s *Semaphore) try(ctx context.Context, owner string) (lock.Store, int, error) {
-	n, _, err := s.sem.TryAcquire(ctx, newLock(s.sem.Now(), owner, s.o.ttl))
+func (s *Semaphore) try(ctx context.Context, owner string) (grant, error) {
+	l := newLock(s.sem.Now(), owner, s.o.ttl)
+
+	n, _, err := s.sem.TryAcquire(ctx, l)
 	if err != nil {
-		return lock.Store{}, 0, heldErr(s.sem.Key(), s.sem.Now(), err)
+		return grant{}, heldErr(s.sem.Key(), s.sem.Now(), err)
 	}
 
-	return s.sem.Slot(n), n, nil
+	return grant{st: s.sem.Slot(n), lock: l, slot: n}, nil
 }

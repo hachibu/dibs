@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hachibu/dibs/internal/lock"
@@ -24,23 +25,26 @@ type Lease struct {
 	done     chan struct{}
 	release  sync.Once
 	relErr   error
+	asleep   atomic.Bool // keepAlive is waiting for its next renewal (tests wait for this)
+}
+
+// grant is a lock just won: the Store it's at, the lock written there, and
+// the semaphore slot (-1 for a mutex).
+type grant struct {
+	st   lock.Store
+	lock lock.Lock
+	slot int
 }
 
 // newLease starts renewing in the background. Renewal keeps ctx's values but
 // not its cancellation: the lease outlives the call that acquired it.
-func newLease(
-	ctx context.Context,
-	st lock.Store,
-	owner string,
-	ttl time.Duration,
-	slot int,
-) *Lease {
+func newLease(ctx context.Context, g grant) *Lease {
 	l := &Lease{
-		st: st, owner: owner, ttl: ttl, slot: slot,
+		st: g.st, owner: g.lock.Owner, ttl: g.lock.TTL(), slot: g.slot,
 		lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
 	}
 
-	go l.keepAlive(context.WithoutCancel(ctx))
+	go l.keepAlive(context.WithoutCancel(ctx), g.lock.AcquiredAt)
 
 	return l
 }
@@ -48,8 +52,10 @@ func newLease(
 // Slot is which semaphore slot this lease holds (0 to N-1), or -1 for a mutex.
 func (l *Lease) Slot() int { return l.slot }
 
-// Lost is closed if the lease is lost before Release: renewals failed for a
-// whole TTL, or someone took the lock over. Stop the protected work when it
+// Lost is closed if the lease is lost before Release: it ran out because no
+// renewal got through in time, or someone took the lock over. It runs out
+// when other clients may take the lock over, a TTL after the lock was last
+// written (timed from before that request). Stop the protected work when it
 // closes. Do does this for you by cancelling its context.
 func (l *Lease) Lost() <-chan struct{} { return l.lost }
 
@@ -79,7 +85,13 @@ func (l *Lease) Release(ctx context.Context) error {
 
 func (l *Lease) markLost() { l.lostOnce.Do(func() { close(l.lost) }) }
 
-func (l *Lease) keepAlive(parent context.Context) {
+// keepAlive renews the lease every TTL/3 until Release, and closes Lost at the
+// deadline other clients go by: the acquired_at last written to S3, plus the
+// TTL. acquired_at is read from the Store's clock before the request that
+// writes it, so the deadline counts from then, not from when the response
+// came back; and Lost closes at the deadline even while a renewal is still
+// waiting for S3.
+func (l *Lease) keepAlive(parent context.Context, acquiredAt time.Time) {
 	defer close(l.done)
 
 	if l.ttl == 0 {
@@ -88,37 +100,112 @@ func (l *Lease) keepAlive(parent context.Context) {
 	}
 
 	every := l.ttl / 3
-	t := time.NewTicker(every)
-
-	defer t.Stop()
-
-	last := time.Now()
+	deadline := acquiredAt.Add(l.ttl)
+	next := acquiredAt.Add(every)
 
 	for {
-		select {
-		case <-l.stop:
-			return
-		case <-t.C:
+		wake := next
+		if deadline.Before(wake) {
+			wake = deadline
 		}
 
-		ctx, cancel := context.WithTimeout(parent, every)
-		_, err := l.st.Renew(ctx, l.owner, l.ttl, false)
+		if !l.sleepUntil(wake) {
+			return // released
+		}
 
-		cancel()
+		now := l.st.Now()
+		if !now.Before(deadline) {
+			l.markLost() // couldn't renew in time; it may have been taken over
+			return
+		}
+
+		if now.Before(next) {
+			continue
+		}
+
+		n, err := l.renew(parent, deadline)
 
 		var he *lock.HeldError
 
 		switch {
 		case err == nil:
-			last = time.Now()
+			deadline = n.AcquiredAt.Add(l.ttl)
+			next = n.AcquiredAt.Add(every)
 		case errors.As(err, &he), errors.Is(err, lock.ErrNotHeld):
 			l.markLost() // someone else has it now
 			return
-		case time.Since(last) >= l.ttl:
-			l.markLost() // couldn't renew in time; it may have been taken over
+		case errors.Is(err, errExpired):
+			l.markLost()
 			return
+		case errors.Is(err, errReleased):
+			return
+		default:
+			next = l.st.Now().Add(every) // try again, unless the deadline comes first
 		}
 	}
+}
+
+// sleepUntil waits until t on the Store's clock. It returns false if Release
+// was called first.
+func (l *Lease) sleepUntil(t time.Time) bool {
+	c, stop := l.st.After(t.Sub(l.st.Now()))
+
+	l.asleep.Store(true)
+	defer l.asleep.Store(false)
+
+	select {
+	case <-l.stop:
+		stop()
+		return false
+	case <-c:
+		return true
+	}
+}
+
+var (
+	errExpired  = errors.New("lease ran out while renewing")
+	errReleased = errors.New("lease released while renewing")
+)
+
+// renew renews the lock once. It gives up with errExpired if the deadline
+// passes first, closing Lost right then, or with errReleased if Release is
+// called.
+func (l *Lease) renew(parent context.Context, deadline time.Time) (*lock.Lock, error) {
+	ctx, cancel := context.WithTimeout(parent, l.ttl/3)
+	defer cancel()
+
+	type result struct {
+		n   *lock.Lock
+		err error
+	}
+
+	done := make(chan result, 1)
+
+	go func() {
+		n, err := l.st.Renew(ctx, l.owner, l.ttl, false)
+		done <- result{n, err}
+	}()
+
+	expired, stop := l.st.After(deadline.Sub(l.st.Now()))
+	defer stop()
+
+	var err error
+
+	select {
+	case r := <-done:
+		return r.n, r.err
+	case <-expired:
+		l.markLost()
+
+		err = errExpired
+	case <-l.stop:
+		err = errReleased
+	}
+
+	cancel()
+	<-done
+
+	return nil, err
 }
 
 // do runs fn while holding l, cancels fn's context if the lease is lost, then
@@ -148,20 +235,20 @@ func do(ctx context.Context, l *Lease, fn func(context.Context) error) error {
 func waitFor(
 	ctx context.Context,
 	poll time.Duration,
-	try func(context.Context) (lock.Store, error),
-) (lock.Store, error) {
+	try func(context.Context) (grant, error),
+) (grant, error) {
 	for {
-		st, err := try(ctx)
+		g, err := try(ctx)
 
 		var he *HeldError
 
 		switch {
 		case err == nil:
-			return st, nil
+			return g, nil
 		case errors.Is(err, lock.ErrRace):
 			continue
 		case !errors.As(err, &he):
-			return lock.Store{}, err
+			return grant{}, err
 		}
 
 		wait := poll
@@ -176,7 +263,7 @@ func waitFor(
 		case <-ctx.Done():
 			t.Stop()
 
-			return lock.Store{}, context.Cause(ctx)
+			return grant{}, context.Cause(ctx)
 		case <-t.C:
 		}
 	}
