@@ -12,6 +12,7 @@ require (
 	github.com/charmbracelet/harmonica v0.2.0
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/lucasb-eyer/go-colorful v1.4.1
+	pgregory.net/rapid v1.3.0
 )
 
 require (
