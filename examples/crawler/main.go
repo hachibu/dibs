@@ -34,6 +34,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
+	dibsconfig "github.com/hachibu/dibs/internal/config"
 	"github.com/hachibu/dibs/pkg/dibs"
 )
 
@@ -48,7 +49,7 @@ func main() {
 
 func run() error {
 	var (
-		bucket  = flag.String("b", os.Getenv("DIBS_BUCKET"), "S3 bucket (env DIBS_BUCKET)")
+		bucket  = flag.String("b", dibsconfig.DefaultBucket(), "S3 bucket (default: the one saved by `dibs init`)")
 		key     = flag.String("k", "", "semaphore key (default crawl/<host>)")
 		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key")
 		workers = flag.Int("workers", 6, "concurrent fetchers in this process")
@@ -121,7 +122,7 @@ func run() error {
 }
 
 var (
-	errNoBucket = errors.New("need a bucket: -b or DIBS_BUCKET (or run ./examples/fakes3, see its doc comment)")
+	errNoBucket = errors.New("need a bucket: -b, or run `dibs init` first (or start ./examples/fakes3, see its doc comment)")
 	errSlots    = errors.New("-slots must be at least 1")
 )
 
@@ -143,7 +144,7 @@ type dibsLimiter struct{ sem *dibs.Semaphore }
 func (l dibsLimiter) Do(ctx context.Context, note func(string), fn func(context.Context) error) error {
 	lease, err := l.sem.TryAcquire(ctx)
 	if errors.Is(err, dibs.ErrHeld) { // every slot is taken: say so, then wait for one
-		note("⏳ waiting for a slot...")
+		note("⏳ waiting for a lock (all slots held)")
 
 		lease, err = l.sem.Acquire(ctx)
 	}
@@ -152,7 +153,7 @@ func (l dibsLimiter) Do(ctx context.Context, note func(string), fn func(context.
 		return err
 	}
 
-	note("🔒 got a slot")
+	note(fmt.Sprintf("🔒 got a lock (slot #%d)", lease.Slot()))
 
 	defer func() { _ = lease.Release(context.WithoutCancel(ctx)) }()
 
@@ -171,8 +172,7 @@ func newDibsLimiter(bucket, key string, n int) (limiter, error) {
 		cfg.Region = "us-east-1"
 	}
 
-	host, _ := os.Hostname()
-	c := dibs.New(s3.NewFromConfig(cfg), bucket, dibs.WithOwner(fmt.Sprintf("crawler@%s (pid %d)", host, os.Getpid())))
+	c := dibs.New(s3.NewFromConfig(cfg), bucket, dibs.WithOwner("crawler"))
 
 	return dibsLimiter{c.Semaphore(key, n)}, nil
 }
@@ -382,7 +382,7 @@ func (d *demoSite) logLoop() {
 		d.mu.Unlock()
 
 		if ok+shed > 0 {
-			log.Printf("%2d ok  %-22s peak in flight %d (limit %d)", ok, throttledText(shed), peak, d.n)
+			log.Printf("%2d ok  %-22s peak %d of %d", ok, throttledText(shed), peak, d.n)
 		}
 	}
 }

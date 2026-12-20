@@ -1,6 +1,6 @@
 # Three crawlers share one site that handles 2 requests at once: first with no limit, then through a dibs semaphore.
 # Render from the repo root:
-#   vhs demo/crawler/crawler.tape   (needs vhs, tmux, go; uses DIBS_BUCKET if set, else an in-memory fake S3)
+#   vhs demo/crawler/crawler.tape   (needs vhs, tmux, go; uses an in-memory fake S3)
 Output demo/crawler/crawler.gif
 
 Set Shell "bash"

@@ -52,12 +52,8 @@ func Saved() (string, string) {
 	}
 }
 
-// DefaultBucket is $DIBS_BUCKET, else the saved default.
+// DefaultBucket is the bucket saved by `dibs init`.
 func DefaultBucket() string {
-	if b := os.Getenv("DIBS_BUCKET"); b != "" {
-		return b
-	}
-
 	b, _ := Saved()
 
 	return b

@@ -1,6 +1,6 @@
 # Three agents share one dev database: first without a lock, then through dibs.
 # Render from the repo root:
-#   vhs demo/devdb/devdb.tape   (needs vhs, tmux, go, sqlite3; uses DIBS_BUCKET if set, else an in-memory fake S3)
+#   vhs demo/devdb/devdb.tape   (needs vhs, tmux, go, sqlite3; uses an in-memory fake S3)
 Output demo/devdb/devdb.gif
 
 Set Shell "bash"

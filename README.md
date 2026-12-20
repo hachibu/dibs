@@ -39,7 +39,8 @@ turns, while the other board is flashed at the same time.
 go install github.com/hachibu/dibs/cmd/dibs@latest
 ```
 
-You need an S3 bucket: set `DIBS_BUCKET=<your-bucket>`, or run `dibs init` to create one.
+You need an S3 bucket. Run `dibs init` once: it creates one and saves it as your default in
+`~/.dibs/config.json`. (Already have a bucket? `dibs init -b <your-bucket>` saves that one.)
 
 ```sh
 # Mutex: one at a time, wherever they're started
@@ -52,9 +53,6 @@ dibs status locks/deploy    # exit 0 if free, 1 if held (add -n N for a semaphor
 dibs list                      # who holds what
 dibs watch                     # a live dashboard of the same
 ```
-
-No AWS account? `go run ./examples/fakes3` serves an in-memory S3 that supports the conditional writes
-dibs needs; its doc comment shows the environment variables to point dibs at it.
 
 ### Go SDK
 

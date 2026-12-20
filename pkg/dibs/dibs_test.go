@@ -202,3 +202,33 @@ func TestSemaphoreDoLimitsConcurrency(t *testing.T) {
 		t.Fatalf("peak concurrency %d, want 3", peak.Load())
 	}
 }
+
+func TestLeaseSlot(t *testing.T) {
+	ctx := t.Context()
+	c := newClient(t)
+
+	m, err := c.Mutex("locks/m").TryAcquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if m.Slot() != -1 {
+		t.Fatalf("mutex slot = %d, want -1", m.Slot())
+	}
+
+	sem := c.Semaphore("locks/s", 2)
+
+	a, err := sem.TryAcquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := sem.TryAcquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if a.Slot() == b.Slot() || a.Slot() < 0 || a.Slot() > 1 || b.Slot() < 0 || b.Slot() > 1 {
+		t.Fatalf("slots %d and %d, want 0 and 1 in some order", a.Slot(), b.Slot())
+	}
+}

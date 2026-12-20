@@ -45,7 +45,7 @@ const usage = `usage: dibs <acquire|release|status|renew> KEY [flags]
 
 KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
 
-  -b BUCKET     S3 bucket (env DIBS_BUCKET, else the default saved by init)
+  -b BUCKET     S3 bucket (default: the one saved by init)
   -o OWNER      who you are (default: git user.email, then user.name, then user@host)
   --ttl D       acquire/renew: lease length, e.g. 5m; an expired lock can be taken over
   --wait        acquire: keep retrying until the lock is free
@@ -207,7 +207,7 @@ func parseArgs(cmd string, args []string) settings {
 
 	switch {
 	case c.bucket == "" && cmd != cmdInit:
-		exitf(2, "bucket required (-b, DIBS_BUCKET, or run `dibs init`)\n\n%s", usage)
+		exitf(2, "no bucket: pass -b, or run `dibs init` once to create one and save it as your default (~/.dibs/config.json)\n\n%s", usage)
 	case c.bucket == "" && cmd == cmdInit:
 		var r [4]byte
 

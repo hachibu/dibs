@@ -44,7 +44,7 @@ func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 			return nil, err
 		}
 
-		return newLease(ctx, st, owner, m.o.ttl), nil
+		return newLease(ctx, st, owner, m.o.ttl, -1), nil
 	}
 }
 
@@ -57,7 +57,7 @@ func (m *Mutex) Acquire(ctx context.Context) (*Lease, error) {
 		return nil, err
 	}
 
-	return newLease(ctx, st, owner, m.o.ttl), nil
+	return newLease(ctx, st, owner, m.o.ttl, -1), nil
 }
 
 // Do waits for the lock, runs fn, and releases. fn's context is cancelled

@@ -16,6 +16,7 @@ type Lease struct {
 	st    lock.Store
 	owner string
 	ttl   time.Duration
+	slot  int // semaphore slot held, or -1 for a mutex
 
 	lost     chan struct{}
 	lostOnce sync.Once
@@ -27,9 +28,9 @@ type Lease struct {
 
 // newLease starts renewing in the background. Renewal keeps ctx's values but
 // not its cancellation: the lease outlives the call that acquired it.
-func newLease(ctx context.Context, st lock.Store, owner string, ttl time.Duration) *Lease {
+func newLease(ctx context.Context, st lock.Store, owner string, ttl time.Duration, slot int) *Lease {
 	l := &Lease{
-		st: st, owner: owner, ttl: ttl,
+		st: st, owner: owner, ttl: ttl, slot: slot,
 		lost: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{}),
 	}
 
@@ -37,6 +38,9 @@ func newLease(ctx context.Context, st lock.Store, owner string, ttl time.Duratio
 
 	return l
 }
+
+// Slot is which semaphore slot this lease holds (0 to N-1), or -1 for a mutex.
+func (l *Lease) Slot() int { return l.slot }
 
 // Lost is closed if the lease is lost before Release: renewals failed for a
 // whole TTL, or someone took the lock over. Stop the protected work when it

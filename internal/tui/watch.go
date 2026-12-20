@@ -577,9 +577,7 @@ func (m watchModel) writeContent(b *strings.Builder) {
 	case len(m.entries) == 0:
 		art := glimmerLock(lockClosed, dim, m.tick)
 
-		msg := lipgloss.NewStyle().Foreground(green).Bold(true).Render("○ No locks") + "\n" +
-			dimmed.Render(strings.Repeat("z ", 3)+" everything is unlocked.") + "\n\n" +
-			dimmed.Render("press a to acquire one")
+		msg := lipgloss.NewStyle().Foreground(green).Bold(true).Render("○ No locks")
 		b.WriteString(lipgloss.NewStyle().MarginLeft(1).Render(lipgloss.JoinHorizontal(lipgloss.Center, art, "  ", msg)) + "\n")
 	default:
 		b.WriteString(m.table() + "\n")

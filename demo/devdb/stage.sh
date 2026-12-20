@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lays out the dev-database demo in tmux: the dibs dashboard on top, three agents below.
-# Used by devdb.tape; needs tmux, go and sqlite3. Uses DIBS_BUCKET if set, otherwise starts the
-# in-memory fake S3 from examples/fakes3 so no AWS account is needed.
+# Used by devdb.tape; needs tmux, go and sqlite3. Starts the in-memory fake S3 from examples/fakes3
+# (no AWS account needed) and gives the demo its own ~/.dibs/config.json.
 S=devdb
 tmux kill-session -t "$S" 2>/dev/null
 
@@ -13,19 +13,22 @@ DEMO_DB="$DEMO_DIR/dev.db"
 
 go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
-if [ -z "$DIBS_BUCKET" ]; then
-  go build -o "$DEMO_DIR/fakes3" ./examples/fakes3 || exit 1
-  "$DEMO_DIR/fakes3" >/dev/null 2>&1 &
-  fakes3_pid=$!
-  trap 'kill $fakes3_pid' EXIT
-  sleep 1
-  export AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000 AWS_REGION=us-east-1 \
-         AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake DIBS_BUCKET=demo
-fi
+go build -o "$DEMO_DIR/fakes3" ./examples/fakes3 || exit 1
+"$DEMO_DIR/fakes3" >/dev/null 2>&1 &
+fakes3_pid=$!
+trap 'kill $fakes3_pid' EXIT
+sleep 1
+export AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000 AWS_REGION=us-east-1 \
+       AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake
+
+# A private home, so the demo's saved bucket (~/.dibs/config.json) never touches yours.
+DEMO_HOME="$DEMO_DIR/home"
+mkdir -p "$DEMO_HOME"
+HOME="$DEMO_HOME" "$DEMO_DIR/dibs" init -b demo >/dev/null || exit 1
 
 # Pass the environment explicitly: a tmux server that is already running will not inherit it.
-env_args=(-e "PATH=$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "DEMO_DB=$DEMO_DB" -e "DIBS_BUCKET=$DIBS_BUCKET")
-for v in AWS_ENDPOINT_URL_S3 AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_PROFILE; do
+env_args=(-e "PATH=$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "DEMO_DB=$DEMO_DB" -e "HOME=$DEMO_HOME")
+for v in AWS_ENDPOINT_URL_S3 AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
   [ -n "${!v}" ] && env_args+=(-e "$v=${!v}")
 done
 
