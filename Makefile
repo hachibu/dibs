@@ -60,6 +60,8 @@ vuln: ## Known-vulnerability scan (govulncheck); needs network, not part of lint
 actionlint: ## Lint the GitHub Actions workflows (rhysd/actionlint)
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 
+# GOPRIVATE: fetch the base release straight from GitHub. Right after a release the Go proxy and
+# checksum database answer "not found" for the new tag, and cache that answer for a while.
 api: ## gorelease: VERSION must be a valid bump for the API changes since the latest tag
 	@base=$$(git tag --list 'v*' --sort=-v:refname | head -n1); \
 	version=$$(tr -d '[:space:]' < VERSION); \
@@ -69,6 +71,7 @@ api: ## gorelease: VERSION must be a valid bump for the API changes since the la
 	fi; \
 	if [ -z "$$base" ]; then echo "api: no v* tag found (git fetch --tags?); checking VERSION alone"; fi; \
 	echo "api: $${base:-none} -> $$version"; \
+	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
 
 tla: $(TLA_JAR) ## Model-check the mutex spec (spec/) with TLC; needs Java 11+, not part of lint
