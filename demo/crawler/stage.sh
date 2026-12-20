@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lays out the concurrency-limit demo in tmux: a site that handles 2 requests at once and the dibs dashboard on top, three
-# crawlers below. Used by crawler.tape; needs tmux and go. Starts the in-memory fake S3 from demo/fakes3
-# (no AWS account needed) and gives the demo its own ~/.dibs/config.json.
+# crawlers below. Used by crawler.tape; needs tmux and go.
+# Needs a real bucket (run `dibs init` first) and AWS credentials. It uses locks named crawl/<host>/slot-N,
+# which are deleted when each run finishes.
 S=crawler
 tmux kill-session -t "$S" 2>/dev/null
 
@@ -12,22 +13,12 @@ mkdir -p "$DEMO_DIR"
 go build -o "$DEMO_DIR/crawler" ./examples/crawler || exit 1
 go build -o "$DEMO_DIR/dibs" ./cmd/dibs || exit 1
 
-go build -o "$DEMO_DIR/fakes3" ./demo/fakes3 || exit 1
-"$DEMO_DIR/fakes3" >/dev/null 2>&1 &
-fakes3_pid=$!
-trap 'kill $fakes3_pid' EXIT
-sleep 1
-export AWS_ENDPOINT_URL_S3=http://127.0.0.1:9000 AWS_REGION=us-east-1 \
-       AWS_ACCESS_KEY_ID=fake AWS_SECRET_ACCESS_KEY=fake
-
-# A private home, so the demo's saved bucket (~/.dibs/config.json) never touches yours.
-DEMO_HOME="$DEMO_DIR/home"
-mkdir -p "$DEMO_HOME"
-HOME="$DEMO_HOME" "$DEMO_DIR/dibs" init -b demo >/dev/null || exit 1
+# Fail fast if there is no saved bucket or no working AWS credentials.
+"$DEMO_DIR/dibs" list >/dev/null 2>&1 || { echo "demo needs a bucket and AWS credentials: run 'dibs init' first (see README)"; exit 1; }
 
 # Pass the environment explicitly: a tmux server that is already running will not inherit it.
-env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_DIR=$DEMO_DIR" -e "HOME=$DEMO_HOME")
-for v in AWS_ENDPOINT_URL_S3 AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+env_args=(-e "PATH=$DEMO_DIR:$PATH" -e "DEMO_DIR=$DEMO_DIR")
+for v in AWS_PROFILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_ENDPOINT_URL_S3; do
   [ -n "${!v}" ] && env_args+=(-e "$v=${!v}")
 done
 

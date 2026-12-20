@@ -1,6 +1,6 @@
 # Four agents share two RISC-V boards, two agents per board: first flashing blind, then taking each board's lock.
 # Render from the repo root:
-#   vhs demo/boards/boards.tape   (needs vhs, tmux, go; uses an in-memory fake S3)
+#   vhs demo/boards/boards.tape   (needs vhs, tmux, go; needs a bucket from `dibs init` and AWS credentials)
 Output demo/boards/boards.gif
 
 Set Shell "bash"
