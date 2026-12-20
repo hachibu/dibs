@@ -73,28 +73,6 @@ func (s *Server) ResetRequests() {
 	clear(s.reqs)
 }
 
-// countRequest classifies r for Requests. Callers hold s.mu.
-func (s *Server) countRequest(r *http.Request, key string) {
-	name := r.Method
-
-	switch {
-	case key == "" && r.Method == http.MethodGet:
-		name = "LIST"
-	case r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Match") != "":
-		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
-			name += "-conditional"
-		}
-	}
-
-	s.reqs[name]++
-}
-
-func fail(w http.ResponseWriter, status int, code string) {
-	w.Header().Set("Content-Type", "application/xml")
-	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code><Message>%s</Message></Error>", code, code)
-}
-
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	bucket, key, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 
@@ -120,6 +98,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func fail(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code><Message>%s</Message></Error>", code, code)
+}
+
+// countRequest classifies r for Requests. Callers hold s.mu.
+func (s *Server) countRequest(r *http.Request, key string) {
+	name := r.Method
+
+	switch {
+	case key == "" && r.Method == http.MethodGet:
+		name = "LIST"
+	case r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Match") != "":
+		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			name += "-conditional"
+		}
+	}
+
+	s.reqs[name]++
+}
+
 func (s *Server) get(w http.ResponseWriter, r *http.Request, k string) {
 	o, ok := s.objs[k]
 	if !ok {
@@ -128,7 +128,9 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, k string) {
 	}
 
 	w.Header().Set("ETag", o.etag)
-	w.Header().Set("X-Amz-Checksum-Crc32", crc(o.body)) // the SDK validates it, and logs if it's missing
+	w.Header().
+		Set("X-Amz-Checksum-Crc32", crc(o.body))
+		// the SDK validates it, and logs if it's missing
 	w.Header().Set("Content-Length", strconv.Itoa(len(o.body)))
 
 	if r.Method == http.MethodGet {
@@ -255,7 +257,10 @@ func (s *Server) list(w http.ResponseWriter, bucket, prefix string) {
 		}
 	}
 
-	sort.Slice(res.Contents, func(i, j int) bool { return res.Contents[i].Key < res.Contents[j].Key })
+	sort.Slice(
+		res.Contents,
+		func(i, j int) bool { return res.Contents[i].Key < res.Contents[j].Key },
+	)
 	res.KeyCount = len(res.Contents)
 
 	w.Header().Set("Content-Type", "application/xml")

@@ -90,7 +90,8 @@ func gitConfig(k string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, "git", "config", "--get", k).Output() //nolint:gosec // k is one of two fixed keys
+	//nolint:gosec // k is one of two fixed keys
+	out, err := exec.CommandContext(ctx, "git", "config", "--get", k).Output()
 	if err != nil {
 		return ""
 	}

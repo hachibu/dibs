@@ -49,7 +49,8 @@ func TestMutexIsExclusive(t *testing.T) {
 	_, err = c.Mutex("locks/m").TryAcquire(ctx)
 
 	var he *dibs.HeldError
-	if !errors.Is(err, dibs.ErrHeld) || !errors.As(err, &he) || len(he.Owners) != 1 || !strings.HasPrefix(he.Owners[0], "tester") {
+	if !errors.Is(err, dibs.ErrHeld) || !errors.As(err, &he) || len(he.Owners) != 1 ||
+		!strings.HasPrefix(he.Owners[0], "tester") {
 		t.Fatalf("second TryAcquire: %v, want a HeldError naming the first holder", err)
 	}
 
@@ -268,7 +269,9 @@ func TestExpiredLeaseIsTakenOver(t *testing.T) {
 
 	clk.Advance(31 * time.Minute)
 
-	b, err := c.Mutex("locks/m", ttl).Acquire(ctx) // waits for nothing: the lease is already expired
+	b, err := c.Mutex("locks/m", ttl).
+		Acquire(ctx)
+		// waits for nothing: the lease is already expired
 	if err != nil {
 		t.Fatal(err)
 	}

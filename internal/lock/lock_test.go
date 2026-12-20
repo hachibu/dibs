@@ -27,13 +27,20 @@ func TestListSkipsObjectsThatAreNotLocks(t *testing.T) {
 	ctx := context.Background()
 
 	if _, err := c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String("test"), Key: aws.String("p/notes.txt"), Body: bytes.NewReader([]byte("just text")),
+		Bucket: aws.String(
+			"test",
+		),
+		Key:  aws.String("p/notes.txt"),
+		Body: bytes.NewReader([]byte("just text")),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	st := lock.NewStore(c, "test", "p/real", "us-east-1")
-	if _, err := st.TryAcquire(ctx, lock.Lock{Owner: "me", AcquiredAt: time.Now(), TTLSeconds: 60}); err != nil {
+	if _, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "me", AcquiredAt: time.Now(), TTLSeconds: 60},
+	); err != nil {
 		t.Fatal(err)
 	}
 

@@ -24,7 +24,10 @@ func TestLeaseExpiresWhenTheClockAdvances(t *testing.T) {
 	ctx := context.Background()
 	st, clk := clockStore(t, "k")
 
-	if _, err := st.TryAcquire(ctx, lock.Lock{Owner: "a", AcquiredAt: clk.Now(), TTLSeconds: 10}); err != nil {
+	if _, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "a", AcquiredAt: clk.Now(), TTLSeconds: 10},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,7 +52,10 @@ func TestRenewUsesTheStoreClock(t *testing.T) {
 	ctx := context.Background()
 	st, clk := clockStore(t, "k")
 
-	if _, err := st.TryAcquire(ctx, lock.Lock{Owner: "a", AcquiredAt: clk.Now(), TTLSeconds: 10}); err != nil {
+	if _, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "a", AcquiredAt: clk.Now(), TTLSeconds: 10},
+	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,7 +68,10 @@ func TestRenewUsesTheStoreClock(t *testing.T) {
 
 	clk.Advance(8 * time.Second) // 16s after the first acquire, 8s after the renewal
 
-	if _, err := st.TryAcquire(ctx, lock.Lock{Owner: "b", AcquiredAt: clk.Now(), TTLSeconds: 10}); err == nil {
+	if _, err := st.TryAcquire(
+		ctx,
+		lock.Lock{Owner: "b", AcquiredAt: clk.Now(), TTLSeconds: 10},
+	); err == nil {
 		t.Fatal("renewed lease was taken over")
 	}
 }
@@ -73,7 +82,10 @@ func TestSemaphoreFullErrorUsesTheStoreClock(t *testing.T) {
 	sem := lock.NewSemaphore(st, 2)
 
 	for _, ttl := range []int{30, 60} {
-		if _, _, err := sem.TryAcquire(ctx, lock.Lock{Owner: "x", AcquiredAt: clk.Now(), TTLSeconds: ttl}); err != nil {
+		if _, _, err := sem.TryAcquire(
+			ctx,
+			lock.Lock{Owner: "x", AcquiredAt: clk.Now(), TTLSeconds: ttl},
+		); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -20,15 +20,6 @@ func (c *Client) Mutex(key string, opts ...LockOption) *Mutex {
 	return &Mutex{c: c, st: c.st.At(key), o: newLockOpts(opts)}
 }
 
-func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
-	_, err := m.st.TryAcquire(ctx, newLock(m.st.Now(), owner, m.o.ttl))
-	if err != nil {
-		return lock.Store{}, heldErr(m.st.Key(), m.st.Now(), err)
-	}
-
-	return m.st, nil
-}
-
 // TryAcquire takes the lock if it's free (or its lease has expired). If not, it
 // returns a *HeldError, which matches ErrHeld.
 func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
@@ -52,7 +43,11 @@ func (m *Mutex) TryAcquire(ctx context.Context) (*Lease, error) {
 func (m *Mutex) Acquire(ctx context.Context) (*Lease, error) {
 	owner := m.c.leaseOwner()
 
-	st, err := waitFor(ctx, m.c.poll, func(ctx context.Context) (lock.Store, error) { return m.try(ctx, owner) })
+	st, err := waitFor(
+		ctx,
+		m.c.poll,
+		func(ctx context.Context) (lock.Store, error) { return m.try(ctx, owner) },
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -69,4 +64,13 @@ func (m *Mutex) Do(ctx context.Context, fn func(context.Context) error) error {
 	}
 
 	return do(ctx, l, fn)
+}
+
+func (m *Mutex) try(ctx context.Context, owner string) (lock.Store, error) {
+	_, err := m.st.TryAcquire(ctx, newLock(m.st.Now(), owner, m.o.ttl))
+	if err != nil {
+		return lock.Store{}, heldErr(m.st.Key(), m.st.Now(), err)
+	}
+
+	return m.st, nil
 }

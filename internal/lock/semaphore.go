@@ -183,7 +183,11 @@ func (s Semaphore) Release(ctx context.Context, owner string, force bool) (int, 
 }
 
 // Renew restarts the lease on owner's slot.
-func (s Semaphore) Renew(ctx context.Context, owner string, ttl time.Duration) (int, *Lock, error) {
+func (s Semaphore) Renew(
+	ctx context.Context,
+	owner string,
+	ttl time.Duration,
+) (int, *Lock, error) {
 	n, err := s.Find(ctx, owner)
 	if err != nil {
 		return -1, nil, err

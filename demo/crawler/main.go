@@ -37,86 +37,115 @@ import (
 	"github.com/hachibu/dibs/pkg/dibs"
 )
 
-// out is where the crawl log and the site's tally go.
-var out io.Writer = os.Stdout
-
 func main() {
-	if err := run(); err != nil {
+	o, err := parseFlags(os.Args[1:])
+
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return
+	case err != nil:
+		os.Exit(2) // the flag package has printed the problem and the usage
+	}
+
+	if err := run(o); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
-	var (
-		bucket  = flag.String("b", "", "S3 bucket (required unless -slots 0)")
-		key     = flag.String("k", "", "semaphore key (default crawl/<host>)")
-		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key (0: no limit)")
-		workers = flag.Int("workers", 6, "concurrent fetchers in this process")
-		maxN    = flag.Int("max", 15, "stop after this many pages")
-		start   = flag.String("url", "", "where to start (default: a built-in demo site)")
-		serve   = flag.String("serve", "", "only serve the demo site on this address and log hits")
-	)
+// options are the command-line flags.
+type options struct {
+	bucket, key, start, serve string
+	slots, workers, maxN      int
+}
 
-	flag.Parse()
+func parseFlags(args []string) (options, error) {
+	var o options
 
-	if *slots < 0 {
+	fs := flag.NewFlagSet("crawler", flag.ContinueOnError)
+	fs.StringVar(&o.bucket, "b", "", "S3 bucket (required unless -slots 0)")
+	fs.StringVar(&o.key, "k", "", "semaphore key (default crawl/<host>)")
+	fs.IntVar(&o.slots, "slots", 2,
+		"at most N requests in flight at once, shared by every crawler on this key (0: no limit)")
+	fs.IntVar(&o.workers, "workers", 6, "concurrent fetchers in this process")
+	fs.IntVar(&o.maxN, "max", 15, "stop after this many pages")
+	fs.StringVar(&o.start, "url", "", "where to start (default: a built-in demo site)")
+	fs.StringVar(&o.serve, "serve", "", "only serve the demo site on this address and log hits")
+
+	return o, fs.Parse(args)
+}
+
+func run(o options) error {
+	if o.slots < 0 {
 		return errSlots
 	}
 
 	// The demo site always enforces a limit; with -slots 0 it uses the default 2.
-	siteCap := *slots
+	siteCap := o.slots
 	if siteCap == 0 {
 		siteCap = 2
 	}
 
-	if *serve != "" {
+	if o.serve != "" {
 		site := newDemoSite(siteCap, true)
 		log.Printf("demo site: %d at once, else 503", siteCap)
 
-		srv := &http.Server{Addr: *serve, Handler: site, ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Addr: o.serve, Handler: site, ReadHeaderTimeout: 5 * time.Second}
 
 		return srv.ListenAndServe()
 	}
 
 	var site *demoSite
 
-	if *start == "" {
+	if o.start == "" {
 		site = newDemoSite(siteCap, false)
 		srv := httptest.NewServer(site)
 
 		defer srv.Close()
 
-		*start = srv.URL + "/"
+		o.start = srv.URL + "/"
 	}
 
-	u, err := url.Parse(*start)
+	u, err := url.Parse(o.start)
 	if err != nil {
 		return err
 	}
 
-	if *key == "" {
-		*key = "crawl/" + u.Host
+	if o.key == "" {
+		o.key = "crawl/" + u.Host
 	}
 
 	var lim limiter = noLimit{}
 
-	if *slots > 0 {
-		if *bucket == "" {
+	if o.slots > 0 {
+		if o.bucket == "" {
 			return errNoBucket
 		}
 
-		dl, err := newDibsLimiter(*bucket, *key, *slots)
+		dl, err := newDibsLimiter(o.bucket, o.key, o.slots)
 		if err != nil {
 			return err
 		}
 
 		lim = dl
 
-		_, _ = fmt.Fprintf(out, "concurrency limit: %d at once, shared through s3://%s/%s\n", *slots, *bucket, *key)
+		_, _ = fmt.Fprintf(
+			os.Stdout,
+			"concurrency limit: %d at once, shared through s3://%s/%s\n",
+			o.slots,
+			o.bucket,
+			o.key,
+		)
 	}
 
-	c := &crawler{lim: lim, host: u.Host, max: *maxN, t0: time.Now(), seen: map[string]bool{}}
-	c.run(*start, *workers)
+	c := &crawler{
+		out:  os.Stdout,
+		lim:  lim,
+		host: u.Host,
+		max:  o.maxN,
+		t0:   time.Now(),
+		seen: map[string]bool{},
+	}
+	c.run(o.start, o.workers)
 
 	if site != nil {
 		site.report()
@@ -145,7 +174,11 @@ func (noLimit) Do(ctx context.Context, _ func(string), fn func(context.Context) 
 // dibsLimiter holds a slot of a dibs.Semaphore for the length of each request.
 type dibsLimiter struct{ sem *dibs.Semaphore }
 
-func (l dibsLimiter) Do(ctx context.Context, note func(string), fn func(context.Context) error) error {
+func (l dibsLimiter) Do(
+	ctx context.Context,
+	note func(string),
+	fn func(context.Context) error,
+) error {
 	lease, err := l.sem.TryAcquire(ctx)
 	if errors.Is(err, dibs.ErrHeld) { // every slot is taken: say so, then wait for one
 		note("⏳ waiting for a lock (all slots held)")
@@ -182,6 +215,7 @@ func newDibsLimiter(bucket, key string, n int) (limiter, error) {
 }
 
 type crawler struct {
+	out  io.Writer // the crawl log
 	lim  limiter
 	host string
 	max  int
@@ -229,7 +263,7 @@ func (c *crawler) fetch(worker int, page string) {
 
 	// The request is the only part that holds a slot; parsing the page does not.
 	note := func(msg string) {
-		_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %s\n", time.Since(c.t0).Seconds(), worker, msg)
+		_, _ = fmt.Fprintf(c.out, "%6.2fs  w%d  %s\n", time.Since(c.t0).Seconds(), worker, msg)
 	}
 
 	err := c.lim.Do(ctx, note, func(ctx context.Context) error {
@@ -257,7 +291,14 @@ func (c *crawler) fetch(worker int, page string) {
 		return
 	}
 
-	_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %d  %s\n", time.Since(c.t0).Seconds(), worker, status, page)
+	_, _ = fmt.Fprintf(
+		c.out,
+		"%6.2fs  w%d  %d  %s\n",
+		time.Since(c.t0).Seconds(),
+		worker,
+		status,
+		page,
+	)
 
 	if status != http.StatusOK {
 		return
@@ -291,6 +332,7 @@ func (c *crawler) enqueue(u string) {
 // demoSite is a fake website that can only serve n requests at the same time:
 // a request that arrives while n others are in flight gets a 503.
 type demoSite struct {
+	out  io.Writer // the site's tally
 	n    int
 	live bool
 
@@ -306,7 +348,14 @@ type demoSite struct {
 const work = 300 * time.Millisecond
 
 func newDemoSite(n int, live bool) *demoSite {
-	d := &demoSite{n: n, live: live, t0: time.Now(), ok: map[int]int{}, shed: map[int]int{}}
+	d := &demoSite{
+		out:  os.Stdout,
+		n:    n,
+		live: live,
+		t0:   time.Now(),
+		ok:   map[int]int{},
+		shed: map[int]int{},
+	}
 	if live {
 		go d.logLoop()
 	}
@@ -357,8 +406,14 @@ func (d *demoSite) report() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	_, _ = fmt.Fprintf(out, "\ndemo site (handles %d at once): peak %d in flight, %d served, %d turned away (503)\n",
-		d.n, d.peak, sum(d.ok), sum(d.shed))
+	_, _ = fmt.Fprintf(
+		d.out,
+		"\ndemo site (handles %d at once): peak %d in flight, %d served, %d turned away (503)\n",
+		d.n,
+		d.peak,
+		sum(d.ok),
+		sum(d.shed),
+	)
 }
 
 func sum(m map[int]int) int {

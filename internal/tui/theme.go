@@ -56,7 +56,9 @@ func blend(t float64, stops ...lipgloss.Color) lipgloss.Color {
 		return stops[len(stops)-1]
 	}
 
-	return lipgloss.Color(toColorful(stops[i]).BlendLab(toColorful(stops[i+1]), seg-float64(i)).Clamped().Hex())
+	return lipgloss.Color(
+		toColorful(stops[i]).BlendLab(toColorful(stops[i+1]), seg-float64(i)).Clamped().Hex(),
+	)
 }
 
 // gradientText colors each rune along the stops; phase slides the gradient (animation).
@@ -71,7 +73,9 @@ func gradientText(s string, phase float64, stops ...lipgloss.Color) string {
 			t = 2 - t // ping-pong so the gradient never jumps
 		}
 
-		b.WriteString(lipgloss.NewStyle().Bold(true).Foreground(blend(t, stops...)).Render(string(r)))
+		b.WriteString(
+			lipgloss.NewStyle().Bold(true).Foreground(blend(t, stops...)).Render(string(r)),
+		)
 	}
 
 	return b.String()

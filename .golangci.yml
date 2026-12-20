@@ -11,8 +11,6 @@ linters:
   disable:
     - depguard         # needs a per-project allowlist; nothing to guard here
     - exhaustruct      # demands every struct field be set, even to zero values
-    - funcorder        # only reorders methods; churns diffs for no behavior gain
-    - gochecknoglobals # theme colors and the usage text are package-level on purpose
     - ireturn          # bubbletea's Update must return the tea.Model interface
     - mnd              # flags time.Second*5 and os.Args[2:]; layout math is full of them
     - noinlineerr      # bans the idiomatic `if err := f(); err != nil`
@@ -39,17 +37,32 @@ linters:
       disable:
         - fieldalignment # churns struct layout for tiny memory wins
     lll:
-      line-length: 140
+      line-length: 99 # Uber guide soft limit
+    revive:
+      enable-default-rules: true
+      rules: # Uber guide rules beyond revive's defaults
+        - name: deep-exit # exit only in main()
+        - name: early-return # reduce nesting
+        - name: indent-error-flow # handle errors first, no else
+        - name: superfluous-else # unnecessary else
   exclusions:
     rules:
       - path: ^internal/cli/
         linters: [forbidigo] # printing to stdout is what these commands are for
+      - path: ^internal/tui/(theme|anim|glimmer)\.go$
+        linters: [gochecknoglobals] # colors, styles and animation frames: set once, never changed
+      - path: _test\.go$
+        text: "deep-exit: calls to log.Fatal"
+        linters: [revive] # examples and test setup may log.Fatal, like a main
 
 formatters:
   enable:
     - gofumpt
     - gci
+    - golines # wraps long lines to match lll
   settings:
+    golines:
+      max-len: 99
     gci:
       sections: [standard, default, prefix(github.com/hachibu/dibs)]
 
