@@ -1,6 +1,9 @@
 # Built dibs binary at the repo root (not ./cmd/dibs)
 /dibs
 
+# TLC jar and model-checker state for `make tla`
+/.tla/
+
 # Release artifacts
 /dist/
 

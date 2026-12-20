@@ -6,8 +6,13 @@ ACTIONLINT_VERSION ?= v1.7.12
 # golang.org/x/exp has no tagged releases; pin the pseudo-version of a known-good commit.
 GORELEASE_VERSION ?= v0.0.0-20261218190411-d2ce13eaf1d9
 
+# TLC for `make tla`: a pinned tla2tools.jar release, checked against its SHA-256.
+TLA_VERSION := v1.8.0
+TLA_SHA256 := b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
+TLA_JAR := .tla/tla2tools-$(TLA_VERSION).jar
+
 .DEFAULT_GOAL := help
-.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln api check
+.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln api tla check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -55,6 +60,8 @@ vuln: ## Known-vulnerability scan (govulncheck); needs network, not part of lint
 actionlint: ## Lint the GitHub Actions workflows (rhysd/actionlint)
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 
+# GOPRIVATE: fetch the base release straight from GitHub. Right after a release the Go proxy and
+# checksum database answer "not found" for the new tag, and cache that answer for a while.
 api: ## gorelease: VERSION must be a valid bump for the API changes since the latest tag
 	@base=$$(git tag --list 'v*' --sort=-v:refname | head -n1); \
 	version=$$(tr -d '[:space:]' < VERSION); \
@@ -64,6 +71,16 @@ api: ## gorelease: VERSION must be a valid bump for the API changes since the la
 	fi; \
 	if [ -z "$$base" ]; then echo "api: no v* tag found (git fetch --tags?); checking VERSION alone"; fi; \
 	echo "api: $${base:-none} -> $$version"; \
+	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
+
+tla: $(TLA_JAR) ## Model-check the mutex spec (spec/) with TLC; needs Java 11+, not part of lint
+	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states"
+
+$(TLA_JAR):
+	mkdir -p .tla
+	curl -fsSL -o $@.tmp https://github.com/tlaplus/tlaplus/releases/download/$(TLA_VERSION)/tla2tools.jar
+	echo "$(TLA_SHA256)  $@.tmp" | shasum -a 256 -c -
+	mv $@.tmp $@
 
 check: lint test ## Lint and test (run before pushing)

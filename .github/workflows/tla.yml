@@ -1,0 +1,27 @@
+name: tla
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Downloads the pinned tla2tools.jar, verifies its SHA-256, then runs TLC
+      # on every spec/*.cfg and checks each passes or fails as expected.
+      - run: make tla

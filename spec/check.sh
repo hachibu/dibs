@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Model-checks spec/Mutex.tla with TLC under every config and checks each outcome:
+# the "should pass" configs must pass, and the others must fail with exactly the
+# expected violation, so a change that makes them pass (or fail differently) is caught.
+# Usage: spec/check.sh <path to tla2tools.jar> <metadir>
+set -euo pipefail
+
+jar=${1:?path to tla2tools.jar required}
+meta=${2:?metadir required}
+cd "$(dirname "$0")"
+
+# config | expected: "pass", or the line TLC prints for the expected violation
+checks=(
+  "Mutex|pass"
+  "MutexSafe|pass"
+  "MutexMargin|pass"
+  "MutexCaveat|Invariant MutualExclusion is violated"
+  "MutexSkew|Invariant MutualExclusion is violated"
+  "MutexSharedOwner|Action property NoStaleDelete is violated"
+  "MutexSanity|Action property NoTakeover is violated"
+)
+
+failed=0
+for check in "${checks[@]}"; do
+  cfg=${check%%|*}
+  want=${check#*|}
+  log=$(mktemp)
+  start=$SECONDS
+  set +e
+  java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -noGenerateSpecTE \
+    -metadir "$meta/$cfg" -config "$cfg.cfg" Mutex.tla >"$log" 2>&1
+  code=$?
+  set -e
+  rm -rf "${meta:?}/$cfg"
+  states=$(grep -Eo '[0-9,]+ distinct states found' "$log" | tail -n1 || true)
+  took=$((SECONDS - start))
+
+  if [[ $want == pass ]]; then
+    if [[ $code -eq 0 ]] && grep -q 'No error has been found' "$log"; then
+      echo "ok   $cfg: passes (${states:-? distinct states}, ${took}s)"
+    else
+      echo "FAIL $cfg: expected to pass, TLC exited $code"
+      cat "$log"
+      failed=1
+    fi
+  else
+    # 12: an invariant is violated, 13: a (temporal or action) property is.
+    if [[ $code -eq 12 || $code -eq 13 ]] && grep -qF "Error: $want." "$log"; then
+      echo "ok   $cfg: fails as expected: $want (${took}s)"
+    else
+      echo "FAIL $cfg: expected \"$want\", TLC exited $code"
+      cat "$log"
+      failed=1
+    fi
+  fi
+  rm -f "$log"
+done
+
+exit "$failed"
