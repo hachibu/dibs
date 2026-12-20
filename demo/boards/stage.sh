@@ -29,23 +29,23 @@ done
 
 tmux -f /dev/null new-session -d -s "$S" -x 200 -y 50 "${env_args[@]}" "$DEMO_DIR/dibs watch -p boards/ -o observer"
 dash=$(tmux display -p -t "$S" '#{pane_id}')
-j1=$(tmux split-window -v -p 50 -P -F '#{pane_id}' -t "$dash" "bash demo/boards/agent.sh agent-1 blinky 0")
-j2=$(tmux split-window -h -p 75 -P -F '#{pane_id}' -t "$j1" "bash demo/boards/agent.sh agent-2 uart 0.3")
-j3=$(tmux split-window -h -p 67 -P -F '#{pane_id}' -t "$j2" "bash demo/boards/agent.sh agent-3 spi 0.6")
-j4=$(tmux split-window -h -p 50 -P -F '#{pane_id}' -t "$j3" "bash demo/boards/agent.sh agent-4 i2c 0.9")
+j1=$(tmux split-window -v -p 50 -P -F '#{pane_id}' -t "$dash" "bash demo/boards/agent.sh agent-1 blinky riscv-0 0")
+j2=$(tmux split-window -h -p 75 -P -F '#{pane_id}' -t "$j1" "bash demo/boards/agent.sh agent-2 uart riscv-0 0.3")
+j3=$(tmux split-window -h -p 67 -P -F '#{pane_id}' -t "$j2" "bash demo/boards/agent.sh agent-3 spi riscv-1 0.6")
+j4=$(tmux split-window -h -p 50 -P -F '#{pane_id}' -t "$j3" "bash demo/boards/agent.sh agent-4 i2c riscv-1 0.9")
 
 tmux set -t "$S" status-style "bg=#1e1e2e,fg=#a6adc8"
-tmux set -t "$S" status-left " act 1: four agents, three RISC-V boards, no coordination "
+tmux set -t "$S" status-left " act 1: four agents, two RISC-V boards, two agents per board, no locks "
 tmux set -t "$S" status-left-length 120
 tmux set -t "$S" status-right ""
 tmux set -t "$S" status-justify left
 tmux setw -t "$S" window-status-format ""
 tmux setw -t "$S" window-status-current-format ""
 tmux set -t "$S" pane-border-status top
-tmux set -t "$S" pane-border-format " #{pane_title} "
+tmux set -t "$S" pane-border-format "#{?pane_title, #{pane_title} ,}"
 tmux set -t "$S" pane-border-style "fg=#585b70"
 tmux set -t "$S" pane-active-border-style "fg=#cba6f7"
-tmux select-pane -t "$dash" -T "dibs watch: what everyone sees"
+tmux select-pane -t "$dash" -T ""
 for i in 1 2 3 4; do
   eval "tmux select-pane -t \"\$j$i\" -T agent-$i"
 done

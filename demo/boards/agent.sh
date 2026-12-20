@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# One scripted agent for the boards demo. Usage: agent.sh NAME PROGRAM START_DELAY_SECONDS
-# Act 1 grabs board-0 without asking; act 2 takes a slot of a 3-slot semaphore and flashes the board that slot names.
+# One scripted agent for the boards demo. Usage: agent.sh NAME PROGRAM BOARD START_DELAY_SECONDS
+# Act 1 flashes the board without asking; act 2 takes that board's lock first.
 name=$1
 prog=$2
-delay=$3
+board=$3
+delay=$4
 cd "$(dirname "$0")" || exit 1
 
-say() { printf '\033[1;35m%s\033[0m: flash %s\n' "$name" "$prog"; printf '\033[2m$ %s\033[0m\n' "$1"; }
+say() { printf '\033[1;35m%s\033[0m: flash %s to %s\n' "$name" "$prog" "$board"; printf '\033[2m$ %s\033[0m\n' "$1"; }
 
 tmux wait-for go1
 clear
 sleep "$delay"
-say "./flash.sh riscv-0 $prog"
-./flash.sh riscv-0 "$prog"
+say "./flash.sh $board $prog"
+./flash.sh "$board" "$prog"
 
 tmux wait-for go2
 clear
 sleep "$delay"
-say "dibs run --slots 3 -k boards/riscv -- ./flash.sh riscv-\$DIBS_SLOT $prog"
-# The three boards are a three-slot semaphore: dibs run waits for a free slot, and tells the
-# command which one it won in DIBS_SLOT. That is the board to flash.
-"$DEMO_DIR/dibs" run --slots 3 -k boards/riscv -o "$name" --ttl 1m -- sh -c './flash.sh "riscv-$DIBS_SLOT" "$1"' sh "$prog"
+say "dibs run -k boards/$board -- ./flash.sh $board $prog"
+# One mutex per board: whoever holds it flashes; the other agent waits its turn.
+"$DEMO_DIR/dibs" run -k "boards/$board" -o "$name" --ttl 1m -- ./flash.sh "$board" "$prog"
 sleep 999

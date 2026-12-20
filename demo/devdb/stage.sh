@@ -27,10 +27,10 @@ tmux set -t "$S" status-justify left
 tmux setw -t "$S" window-status-format ""
 tmux setw -t "$S" window-status-current-format ""
 tmux set -t "$S" pane-border-status top
-tmux set -t "$S" pane-border-format " #{pane_title} "
+tmux set -t "$S" pane-border-format "#{?pane_title, #{pane_title} ,}"
 tmux set -t "$S" pane-border-style "fg=#585b70"
 tmux set -t "$S" pane-active-border-style "fg=#cba6f7"
-tmux select-pane -t "$S:0.0" -T "dibs watch: what everyone sees"
+tmux select-pane -t "$S:0.0" -T ""
 tmux select-pane -t "$S:0.1" -T "agent-1"
 tmux select-pane -t "$S:0.2" -T "agent-2"
 tmux select-pane -t "$S:0.3" -T "agent-3"

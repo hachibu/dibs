@@ -1,4 +1,4 @@
-# Four agents share three RISC-V boards: first flashing blind, then taking one slot of a 3-slot semaphore each.
+# Four agents share two RISC-V boards, two agents per board: first flashing blind, then taking each board's lock.
 # Render from the repo root:
 #   vhs demo/boards/boards.tape   (needs vhs, tmux, go; uses DIBS_BUCKET if set, else an in-memory fake S3)
 Output demo/boards/boards.gif
@@ -33,7 +33,7 @@ Sleep 7s
 # Act 2: the fix. Change the caption, pause so it can be read, then start the agents again.
 Hide
 Ctrl+B
-Type ":set status-left ' act 2: the same agents, each taking a slot: dibs run --slots 3 ... riscv-$DIBS_SLOT '"
+Type ":set status-left ' act 2: the same agents, each board behind its own lock: dibs run -k boards/riscv-N '"
 Enter
 Show
 Sleep 2500ms

@@ -45,11 +45,11 @@ tmux set -t "$S" status-justify left
 tmux setw -t "$S" window-status-format ""
 tmux setw -t "$S" window-status-current-format ""
 tmux set -t "$S" pane-border-status top
-tmux set -t "$S" pane-border-format " #{pane_title} "
+tmux set -t "$S" pane-border-format "#{?pane_title, #{pane_title} ,}"
 tmux set -t "$S" pane-border-style "fg=#585b70"
 tmux set -t "$S" pane-active-border-style "fg=#cba6f7"
 tmux select-pane -t "$site" -T "the site: handles 2 requests at once"
-tmux select-pane -t "$dash" -T "dibs watch: what everyone sees"
+tmux select-pane -t "$dash" -T ""
 tmux select-pane -t "$c1" -T "crawler-1"
 tmux select-pane -t "$c2" -T "crawler-2"
 tmux select-pane -t "$c3" -T "crawler-3"
