@@ -22,6 +22,12 @@ repos:
         language: system
         types: [go]
         pass_filenames: false
+      - id: nilaway
+        name: nilaway (nil safety, see make nilaway)
+        entry: make nilaway
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: make-test
         name: make test (unit, race, model, fuzz seeds, contract on fake)
         entry: make test
