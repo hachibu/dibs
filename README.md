@@ -1,12 +1,13 @@
 # dibs
 
-Call dibs on anything. 🔒 A global lock for the scripts, teammates and AI agents who all want the same
-thing at the same time. No server, no database: the lock is a tiny file in S3, and S3 only lets
-one of you create it.
+Call dibs on anything. 🔒 A global lock for the scripts, teammates and AI agents who all want
+the same thing at the same time. No server, no database: the lock is a tiny file in S3, and S3 only
+lets one of you create it.
 
 ## Demo
 
-Three agents, one shared dev database, zero manners: they trample each other's test data until `dibs run -k locks/devdb -- ./test.sh` teaches them to take turns.
+Three agents, one shared dev database, zero manners: they trample each other's test data until
+`dibs run -k locks/devdb -- ./test.sh` teaches them to take turns.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
@@ -15,6 +16,9 @@ Three agents, one shared dev database, zero manners: they trample each other's t
 ```sh
 go install github.com/hachibu/dibs/cmd/dibs@latest
 ```
+
+You need an S3 bucket: set `DIBS_BUCKET=<your-bucket>`, or run `dibs init` to create one. Run `dibs watch`
+for a live dashboard of who holds what (it's the screen at the top of the demo).
 
 ## How it works
 

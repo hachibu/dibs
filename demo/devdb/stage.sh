@@ -4,10 +4,17 @@
 S=devdb
 tmux kill-session -t "$S" 2>/dev/null
 
-DEMO_DB="$(mktemp -d)/dev.db"
-export DEMO_DB
+# A fixed folder that is wiped on each run, so renders never leave stray files behind.
+DEMO_DIR="${TMPDIR:-/tmp}/dibs-devdb-demo"
+rm -rf "$DEMO_DIR"
+mkdir -p "$DEMO_DIR"
+DEMO_DB="$DEMO_DIR/dev.db"
 
-tmux -f /dev/null new-session -d -s "$S" "dibs watch -o observer"
+# Pass the environment explicitly: a tmux server that is already running will not inherit it.
+env_args=(-e "PATH=$PATH" -e "DEMO_DB=$DEMO_DB")
+[ -n "$DIBS_BUCKET" ] && env_args+=(-e "DIBS_BUCKET=$DIBS_BUCKET")
+
+tmux -f /dev/null new-session -d -s "$S" "${env_args[@]}" "dibs watch -o observer"
 tmux split-window -v -p 50 -t "$S:0.0" "bash demo/devdb/agent.sh agent-1 0"
 tmux split-window -h -p 67 -t "$S:0.1" "bash demo/devdb/agent.sh agent-2 1"
 tmux split-window -h -p 50 -t "$S:0.2" "bash demo/devdb/agent.sh agent-3 2"
