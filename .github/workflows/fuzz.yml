@@ -39,15 +39,15 @@ jobs:
       FUZZ: ${{ matrix.fuzz }}
       FUZZTIME: ${{ inputs.fuzztime || '10m' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Fuzz ${{ matrix.fuzz }} for ${{ env.FUZZTIME }}
         run: make fuzz-one PKG="$PKG" FUZZ="$FUZZ" FUZZTIME="$FUZZTIME"
       - name: Upload the failing inputs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-crash-${{ matrix.fuzz }}
           path: ${{ matrix.pkg }}/testdata/fuzz/${{ matrix.fuzz }}/
