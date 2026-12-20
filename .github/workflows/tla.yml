@@ -22,6 +22,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       # Downloads the pinned tla2tools.jar, verifies its SHA-256, then runs TLC
-      # on every spec/*.cfg and checks each passes or fails as expected.
+      # on every check config in spec/check.sh; each must pass or fail as expected.
       - run: make tla
+      # TLC writes a fresh random batch of behaviours of the spec (a new seed each run,
+      # printed first), and TestSpecTraces replays them against internal/lock. make test
+      # replays the committed ones; this explores beyond them. SEED=<n> repeats a run.
+      - run: make spec-replay SPEC_TRACES_NUM=500

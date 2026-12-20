@@ -22,7 +22,7 @@ this file covers how to change it.
 
 | Command | What it runs |
 |---|---|
-| `make test` | Every offline test: race detector, property (model) tests, fuzz seeds, the S3 contract test against `s3test`, goleak. |
+| `make test` | Every offline test: race detector, property (model) tests, fuzz seeds, the S3 contract test against `s3test`, the spec replay (`TestSpecTraces`, below), goleak. |
 | `make unit` | `go test -race` without the `integration` build tag. |
 | `make lint` | golangci-lint (nearly every linter, see `.golangci.yml`), nilaway, actionlint, `go mod tidy -diff`. |
 | `make check` | `make lint` and `make test`. Run it before pushing. |
@@ -30,6 +30,8 @@ this file covers how to change it.
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
 | `make tla` | TLC on the TLA+ spec of the mutex protocol (`spec/`, see its README). Needs Java 11+; runs in CI, not in pre-commit. |
+| `TestSpecTraces` | In `internal/lock`, part of `make test`. Replays behaviours of the TLA+ spec, written by TLC (`internal/lock/testdata/spectraces/`), against `lock.Store` on `s3test`, and fails at the first step where the code's request, result or S3 object differs from the spec's. |
+| `make spec-traces` | Regenerates that committed corpus (fixed seed, so it is reproducible; needs Java 11+). `make spec-replay` replays a fresh random batch instead; the `tla` CI job runs it with a new seed each time (`SEED=n` repeats one). |
 | `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. CI runs it nightly and on pushes to `main` once configured (see `docs/ci-aws-setup.md`). |
 
 Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
@@ -55,6 +57,13 @@ skip it with `--no-verify`; fix what it reports.
    `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that version.
 
 Things that catch people out:
+
+- The mutex protocol in `internal/lock` (`TryAcquire`, `Renew`, `Release`: which requests,
+  their conditions, how each answer is handled) is specified in `spec/Mutex.tla`. A change to
+  it must change the spec too: update `spec/`, run `make tla`, then `make spec-traces` to
+  regenerate the behaviours `TestSpecTraces` replays, and commit them. If the replay fails
+  after a code change, the code no longer does what the spec says; fix the code, or the spec
+  if the change is intended.
 
 - Open PRs that each raise `VERSION` conflict on it. Merge them one at a time and rebase the
   next onto `main`, keeping its own version.

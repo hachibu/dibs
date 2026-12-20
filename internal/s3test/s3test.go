@@ -30,10 +30,12 @@ type object struct {
 
 // Server holds every object in memory, keyed by "bucket/key".
 type Server struct {
-	mu   sync.Mutex
-	objs map[string]object
-	ops  map[string]int
-	reqs map[string]int
+	mu     sync.Mutex
+	objs   map[string]object
+	ops    map[string]int
+	reqs   map[string]int
+	unique bool // UniqueETags
+	writes int
 }
 
 // New returns an empty in-memory S3 handler.
@@ -71,6 +73,25 @@ func (s *Server) ResetRequests() {
 	defer s.mu.Unlock()
 
 	clear(s.reqs)
+}
+
+// UniqueETags makes every write's ETag new, even for a body written before. Real S3,
+// like this fake by default, makes the ETag the body's MD5, so writing a body again
+// brings its old ETag back. Call it before serving.
+func (s *Server) UniqueETags() *Server {
+	s.unique = true
+	return s
+}
+
+// Object returns the body and ETag of the object at key in bucket, and whether it exists,
+// without counting a request.
+func (s *Server) Object(bucket, key string) ([]byte, string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	o, ok := s.objs[bucket+"/"+key]
+
+	return o.body, o.etag, ok
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +202,12 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, k string) {
 	}
 
 	sum := md5.Sum(body) //nolint:gosec // S3 ETags are MD5s
+
+	if s.unique {
+		s.writes++
+		sum = md5.Sum(fmt.Appendf(body, "\x00%d", s.writes)) //nolint:gosec // as above
+	}
+
 	o := object{body: body, etag: `"` + hex.EncodeToString(sum[:]) + `"`}
 	s.objs[k] = o
 	w.Header().Set("ETag", o.etag)
