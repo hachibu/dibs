@@ -10,8 +10,8 @@ say() { printf '\033[1;35m%s\033[0m: crawl the site\n' "$name"; printf '\033[2m$
 tmux wait-for go1
 clear
 sleep "$delay"
-say "crawler -no-dibs"
-"$DEMO_DIR/crawler" -no-dibs -max 10 -url "http://$site/" | sed -u 's/^ *[0-9.]*s  //'
+say "crawler -slots 0   # no limit"
+"$DEMO_DIR/crawler" -slots 0 -max 10 -url "http://$site/" | sed -u 's/^ *[0-9.]*s  //'
 
 tmux wait-for go2
 clear

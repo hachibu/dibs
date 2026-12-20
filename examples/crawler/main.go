@@ -6,7 +6,7 @@
 //
 // With no -url it crawls a built-in demo site that answers 503 Service
 // Unavailable when more than N requests hit it at the same time, and prints
-// a per-second tally. Try -no-dibs to see what happens without the limit.
+// a per-second tally. Try -slots 0 (no limit) to see what happens without dibs.
 //
 // To see the limit hold across processes, serve the demo site once and point
 // several crawlers at it:
@@ -51,23 +51,28 @@ func run() error {
 	var (
 		bucket  = flag.String("b", dibsconfig.DefaultBucket(), "S3 bucket (default: the one saved by `dibs init`)")
 		key     = flag.String("k", "", "semaphore key (default crawl/<host>)")
-		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key")
+		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key (0: no limit)")
 		workers = flag.Int("workers", 6, "concurrent fetchers in this process")
 		maxN    = flag.Int("max", 15, "stop after this many pages")
 		start   = flag.String("url", "", "where to start (default: a built-in demo site)")
 		serve   = flag.String("serve", "", "only serve the demo site on this address and log hits")
-		noDibs  = flag.Bool("no-dibs", false, "crawl without the limit, to compare")
 	)
 
 	flag.Parse()
 
-	if *slots < 1 {
+	if *slots < 0 {
 		return errSlots
 	}
 
+	// The demo site always enforces a limit; with -slots 0 it uses the default 2.
+	siteCap := *slots
+	if siteCap == 0 {
+		siteCap = 2
+	}
+
 	if *serve != "" {
-		site := newDemoSite(*slots, true)
-		log.Printf("demo site: %d at once, else 503", *slots)
+		site := newDemoSite(siteCap, true)
+		log.Printf("demo site: %d at once, else 503", siteCap)
 
 		srv := &http.Server{Addr: *serve, Handler: site, ReadHeaderTimeout: 5 * time.Second}
 
@@ -77,7 +82,7 @@ func run() error {
 	var site *demoSite
 
 	if *start == "" {
-		site = newDemoSite(*slots, false)
+		site = newDemoSite(siteCap, false)
 		srv := httptest.NewServer(site)
 
 		defer srv.Close()
@@ -96,7 +101,7 @@ func run() error {
 
 	var lim limiter = noLimit{}
 
-	if !*noDibs {
+	if *slots > 0 {
 		if *bucket == "" {
 			return errNoBucket
 		}
@@ -123,7 +128,7 @@ func run() error {
 
 var (
 	errNoBucket = errors.New("need a bucket: -b, or run `dibs init` first (or start ./demo/fakes3, see its doc comment)")
-	errSlots    = errors.New("-slots must be at least 1")
+	errSlots    = errors.New("-slots must be 0 (no limit) or more")
 )
 
 // limiter runs fn once a request may go out, and frees its place when fn returns.
