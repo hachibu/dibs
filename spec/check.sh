@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Model-checks spec/Mutex.tla with TLC under every config and checks each outcome:
+# Model-checks spec/Mutex.tla and spec/Semaphore.tla with TLC under every config
+# (each config checks the spec its name starts with) and checks each outcome:
 # the "should pass" configs must pass, and the others must fail with exactly the
 # expected violation, so a change that makes them pass (or fail differently) is caught.
 # Usage: spec/check.sh <path to tla2tools.jar> <metadir>
@@ -18,17 +19,30 @@ checks=(
   "MutexSkew|Invariant MutualExclusion is violated"
   "MutexSharedOwner|Action property NoStaleDelete is violated"
   "MutexSanity|Action property NoTakeover is violated"
+  "Semaphore|pass"
+  "SemaphoreSafe|pass"
+  "SemaphoreMargin|pass"
+  "SemaphoreLive|pass"
+  "SemaphoreCaveat|Invariant BeliefAtMostN is violated"
+  "SemaphoreSkew|Invariant BeliefAtMostN is violated"
+  "SemaphoreLostReply|Invariant NoDoubleSlot is violated"
+  "SemaphoreWide|Invariant AtMostN is violated"
+  "SemaphoreStarve|Temporal property NoStarvation was violated"
+  "SemaphoreSanity|Action property NoTakeover is violated"
+  "SemaphoreFull|Invariant NeverFull is violated"
 )
 
 failed=0
 for check in "${checks[@]}"; do
   cfg=${check%%|*}
   want=${check#*|}
+  spec=Mutex
+  [[ $cfg == Semaphore* ]] && spec=Semaphore
   log=$(mktemp)
   start=$SECONDS
   set +e
   java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers auto -noGenerateSpecTE \
-    -metadir "$meta/$cfg" -config "$cfg.cfg" Mutex.tla >"$log" 2>&1
+    -metadir "$meta/$cfg" -config "$cfg.cfg" "$spec.tla" >"$log" 2>&1
   code=$?
   set -e
   rm -rf "${meta:?}/$cfg"
