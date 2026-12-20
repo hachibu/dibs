@@ -16,6 +16,6 @@ say "./test.sh"
 tmux wait-for go2
 clear
 sleep "$delay"
-say "dibs run locks/devdb -- ./test.sh"
-"$DEMO_DIR/dibs" run locks/devdb -o "$name" --ttl 1m -- ./test.sh "$name"
+say "dibs run devdb -- ./test.sh"
+"$DEMO_DIR/dibs" run devdb -o "$name" --ttl 1m -- ./test.sh "$name"
 sleep 999

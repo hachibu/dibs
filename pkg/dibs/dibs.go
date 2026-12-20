@@ -11,12 +11,12 @@
 //	c := dibs.New(s3.NewFromConfig(cfg), "my-bucket")
 //
 //	// One at a time, anywhere:
-//	err = c.Mutex("locks/migrate").Do(ctx, func(ctx context.Context) error {
+//	err = c.Mutex("migrate").Do(ctx, func(ctx context.Context) error {
 //		return migrate(ctx)
 //	})
 //
 //	// Up to 4 at a time:
-//	err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
+//	err = c.Semaphore("gpu", 4).Do(ctx, train)
 //
 // Locks taken through the SDK and through the dibs command line are the same
 // objects, so `dibs list` and `dibs watch` show both.

@@ -15,7 +15,7 @@ type Mutex struct {
 	o  lockOpts
 }
 
-// Mutex returns a lock at key (for example "locks/migrate").
+// Mutex returns a lock at key (for example "migrate").
 func (c *Client) Mutex(key string, opts ...LockOption) *Mutex {
 	return &Mutex{c: c, st: c.st.At(key), o: newLockOpts(opts)}
 }

@@ -11,7 +11,7 @@ can. No server, no database: a lock is a tiny file in S3, and S3 only lets one o
 #### A shared dev database
 
 Three agents, one shared dev database, zero manners: they trample each other's test data until
-`dibs run locks/devdb -- ./test.sh` teaches them to take turns.
+`dibs run devdb -- ./test.sh` teaches them to take turns.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
@@ -48,12 +48,12 @@ You need an S3 bucket. Run `dibs init` once: it creates one and saves it as your
 
 ```sh
 # Mutex: one at a time, wherever they're started
-dibs run locks/deploy -- ./deploy.sh
+dibs run deploy -- ./deploy.sh
 
 # Semaphore: up to 2 at a time
-dibs run locks/gpu -n 2 -- ./train.sh
+dibs run gpu -n 2 -- ./train.sh
 
-dibs status locks/deploy    # exit 0 if free, 1 if held (add -n N for a semaphore)
+dibs status deploy    # exit 0 if free, 1 if held (add -n N for a semaphore)
 dibs list                      # who holds what
 dibs watch                     # a live dashboard of the same
 ```
@@ -77,14 +77,14 @@ cfg, _ := config.LoadDefaultConfig(ctx) // usual AWS credentials
 c := dibs.New(s3.NewFromConfig(cfg), "my-bucket")
 
 // One at a time, anywhere. ctx is cancelled if the lease is lost.
-err := c.Mutex("locks/migrate").Do(ctx, migrate)
+err := c.Mutex("migrate").Do(ctx, migrate)
 
 // Or hold it yourself.
-lease, err := c.Mutex("locks/deploy", dibs.WithTTL(time.Minute)).TryAcquire(ctx) // ErrHeld if taken
+lease, err := c.Mutex("deploy", dibs.WithTTL(time.Minute)).TryAcquire(ctx) // ErrHeld if taken
 defer lease.Release(ctx)
 
 // Up to 4 at a time.
-err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
+err = c.Semaphore("gpu", 4).Do(ctx, train)
 ```
 
 Leases default to 30s and are renewed in the background while you hold them. If renewal fails for a

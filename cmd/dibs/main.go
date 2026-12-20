@@ -43,7 +43,7 @@ const usage = `usage: dibs <acquire|release|status|renew> KEY [flags]
        dibs run KEY [flags] -- COMMAND [ARGS...]
        dibs <list|watch|init|version> [flags]
 
-KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
+KEY names the lock, e.g. deploy. Flags can go before or after it.
 
   -b BUCKET     S3 bucket (default: the one saved by init)
   -o OWNER      who you are (default: git user.email, then user.name, then user@host)
@@ -85,7 +85,7 @@ var commands = map[string]bool{
 // takesKey lists the commands whose first argument is the lock key.
 var takesKey = map[string]bool{"acquire": true, "release": true, cmdRun: true, "status": true, "renew": true}
 
-var errNoKey = errors.New("a lock KEY is required, e.g. dibs run locks/deploy -- ./deploy.sh")
+var errNoKey = errors.New("a lock KEY is required, e.g. dibs run deploy -- ./deploy.sh")
 
 // parseWithKey parses flags, then takes the first argument as the key, then
 // parses flags again so they work on either side of it. The older -k KEY flag

@@ -33,7 +33,7 @@ Sleep 7s
 # Act 2: the fix. Change the caption, pause so it can be read, then start the agents again.
 Hide
 Ctrl+B
-Type ":set status-left ' act 2: the same agents, each test run wrapped in: dibs run locks/devdb -- ./test.sh '"
+Type ":set status-left ' act 2: the same agents, each test run wrapped in: dibs run devdb -- ./test.sh '"
 Enter
 Show
 Sleep 2500ms
