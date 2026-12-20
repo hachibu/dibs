@@ -41,11 +41,14 @@ func toColorful(c lipgloss.Color) colorful.Color {
 	return cc
 }
 
-// blend walks t (0..1) along a list of color stops.
+// blend walks t (0..1) along a list of color stops; with no stops it returns no color.
 func blend(t float64, stops ...lipgloss.Color) lipgloss.Color {
 	t = math.Max(0, math.Min(1, t))
 
-	if len(stops) == 1 {
+	switch len(stops) {
+	case 0:
+		return lipgloss.Color("") // no stops: leave the text uncolored
+	case 1:
 		return stops[0]
 	}
 

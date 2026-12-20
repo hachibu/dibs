@@ -1,7 +1,9 @@
 FUZZTIME ?= 30s
+# nilaway has no tagged releases; pin the pseudo-version of a known-good commit.
+NILAWAY_VERSION ?= v0.0.0-20261219224529-b6c9e6a8ff7a
 
 .DEFAULT_GOAL := help
-.PHONY: help test unit integration fuzz lint check
+.PHONY: help test unit integration fuzz lint nilaway check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -28,8 +30,12 @@ fuzz: ## Fuzz every target for FUZZTIME (default 30s)
 	go test ./internal/lock -run '^$$' -fuzz '^FuzzDecode$$' -fuzztime $(FUZZTIME)
 	go test ./internal/lock -run '^$$' -fuzz '^FuzzRoundTrip$$' -fuzztime $(FUZZTIME)
 
-lint: ## golangci-lint and go mod tidy check
+lint: ## golangci-lint, nilaway and go mod tidy check
 	golangci-lint run ./...
+	$(MAKE) nilaway
 	go mod tidy -diff
+
+nilaway: ## Static nil-safety check (go.uber.org/nilaway) on this module
+	go run go.uber.org/nilaway/cmd/nilaway@$(NILAWAY_VERSION) -include-pkgs=github.com/hachibu/dibs ./...
 
 check: lint test ## Lint and test (run before pushing)
