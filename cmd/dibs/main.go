@@ -58,6 +58,7 @@ const usage = `usage: dibs <acquire|release|run|status|list|renew|init|clean|wat
                 with N slots, so up to N holders at once
   --rate N/D    acquire/run: allow at most N acquisitions per D (e.g. 5/10s, 1/s).
                 Sets --slots N and --ttl D; permits aren't released, they expire
+                run --slots: the command gets DIBS_SLOT=N, the 0-based slot it holds
   --share       run: publish the command and its recent output so watch can show it
   --no-anim     watch: skip the animations
 

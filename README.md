@@ -4,7 +4,9 @@ Call dibs on anything. 🔒 A global lock for the scripts, teammates and AI agen
 the same thing at the same time. No server, no database: the lock is a tiny file in S3, and S3 only
 lets one of you create it.
 
-## Demo
+## Demos
+
+### A shared dev database
 
 Three agents, one shared dev database, zero manners: they trample each other's test data until
 `dibs run -k locks/devdb -- ./test.sh` teaches them to take turns.
@@ -116,6 +118,14 @@ the lock above, and `list` and `watch` show them as they are.
 dibs run --slots 2 -k locks/gpu -- ./train.sh
 
 dibs status --slots 2 -k locks/gpu      # exit 0 if a slot is free, 1 if all are taken
+```
+
+`dibs run` tells the command which slot it won in `DIBS_SLOT` (counting from 0), so a semaphore can
+hand out a pool of distinct things, one each: boards, GPUs, ports.
+
+```sh
+# three boards, any free one: the command learns which
+dibs run --slots 3 -k boards/riscv -- sh -c './flash.sh riscv-$DIBS_SLOT firmware.bin'
 ```
 
 A semaphore also makes a rate limit. Take a slot with a lease as long as the window and never give it
