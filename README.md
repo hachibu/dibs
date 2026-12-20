@@ -1,12 +1,12 @@
 # dibs
 
-Call dibs on anything. A global mutex for scripts, teams, and AI agents, built on one S3 bucket.
-No server, no database: the lock is an object, and S3's conditional writes make sure only one
-caller can create it.
+Call dibs on anything. 🔒 A global lock for the scripts, teammates and AI agents who all want the same
+thing at the same time. No server, no database: the lock is a tiny file in S3, and S3 only lets
+one of you create it.
 
 ## Demo
 
-Three agents run their tests against one shared dev database and wipe out each other's data, until `dibs run -k locks/devdb -- ./test.sh` makes them take turns.
+Three agents, one shared dev database, zero manners: they trample each other's test data until `dibs run -k locks/devdb -- ./test.sh` teaches them to take turns.
 
 ![Three agents share one dev database: without a lock their tests clobber each other, with dibs they take turns](demo/devdb/devdb.gif)
 
@@ -18,15 +18,15 @@ go install github.com/hachibu/dibs/cmd/dibs@latest
 
 ## How it works
 
-A lock is just a small file in your S3 bucket. If the file exists, the lock is taken. If it doesn't,
-the lock is free.
+A lock is just a small file in your S3 bucket. If the file exists, someone has dibs. If it doesn't,
+it's up for grabs.
 
 The trick is that S3 can be told "only save this file if nothing is there yet." S3 checks that and
 saves the file as a single step, so when ten agents try at the same moment, exactly one is told yes
-and the other nine are told no. The one that got a yes holds the lock. Releasing it means deleting
+and the other nine are told no, politely. The one that got a yes holds the lock. Releasing it means deleting
 the file.
 
-Locks also expire, so a crashed agent can't block everyone forever. The file records when the lock
+Locks also expire, so an agent that crashed (or wandered off) can't block everyone forever. The file records when the lock
 was taken and for how long. Once that time is up, the next caller can take it over. To make sure only
 one caller wins that takeover, it says "replace the file only if it is still the exact version I just
 read," and S3 refuses everyone but the first.
