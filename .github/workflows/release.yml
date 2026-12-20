@@ -70,7 +70,7 @@ jobs:
     needs: release
     if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -82,4 +82,7 @@ jobs:
       - name: Install and import ${{ needs.release.outputs.version }} from the Go proxy
         env:
           VERSION: ${{ needs.release.outputs.version }}
+          # The proxy caches "not found" for up to ~30 minutes, so an early lookup of this
+          # version (before it was tagged) delays it that long. Retry past that.
+          SMOKE_RETRY_BUDGET: "2400"
         run: .github/scripts/smoke-test-release.sh "$VERSION"
