@@ -27,3 +27,4 @@ jobs:
       - run: go mod tidy -diff
       - run: make nilaway
       - run: make vuln
+      - run: make actionlint
