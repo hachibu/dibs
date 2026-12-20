@@ -1,0 +1,85 @@
+name: s3
+
+# Runs the S3 contract test (make integration) against a real bucket.
+#
+# Never on pull_request: a PR, from a fork especially, runs code nobody has
+# reviewed yet, and that code must never get AWS credentials. The IAM role's
+# trust policy also accepts only tokens for refs/heads/main.
+#
+# Dormant until the owner sets the repository variables DIBS_TEST_BUCKET,
+# DIBS_TEST_REGION and DIBS_TEST_ROLE_ARN (see docs/ci-aws-setup.md). Until
+# then the job is skipped and the run is green.
+on:
+  schedule:
+    - cron: "43 8 * * *" # nightly, off-peak
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Two runs never use the bucket at once; a queued run waits instead of
+# cancelling one that is mid-test (which would leave objects behind).
+concurrency:
+  group: s3-contract
+  cancel-in-progress: false
+
+jobs:
+  s3-contract:
+    # Unset variables read as empty strings. The ref check keeps a manual run
+    # on another branch from failing at the role's trust policy.
+    if: >-
+      vars.DIBS_TEST_BUCKET != '' &&
+      vars.DIBS_TEST_REGION != '' &&
+      vars.DIBS_TEST_ROLE_ARN != '' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for AWS; no stored keys
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DIBS_TEST_ROLE_ARN }}
+          aws-region: ${{ vars.DIBS_TEST_REGION }}
+      - name: Contract test against real S3
+        env:
+          BUCKET: ${{ vars.DIBS_TEST_BUCKET }}
+        run: make integration BUCKET="$BUCKET"
+      - name: Open or update an issue
+        if: failure() && github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          title="Real-S3 contract test failed"
+          body=$(mktemp)
+          cat > "$body" <<MD
+          The contract test against the real S3 bucket failed (${EVENT} run).
+
+          - Run: ${RUN_URL}
+          - Commit: \`${GITHUB_SHA}\`
+
+          ### Reproduce locally
+
+          With AWS credentials for a test bucket:
+          \`make integration BUCKET=your-bucket\`
+
+          If the failure is in AWS setup (role, trust policy, bucket), see \`docs/ci-aws-setup.md\`.
+          MD
+          number=$(gh issue list --state open --search "\"${title}\" in:title" --json number,title \
+                     --jq "[.[] | select(.title == \"${title}\")][0].number // empty")
+          if [[ -n $number ]]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "$title" --body-file "$body"
+          fi

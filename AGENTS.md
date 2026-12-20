@@ -28,7 +28,7 @@ this file covers how to change it.
 | `make check` | `make lint` and `make test`. Run it before pushing. |
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
-| `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. |
+| `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. CI runs it nightly and on pushes to `main` once configured (see `docs/ci-aws-setup.md`). |
 
 Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
 skip it with `--no-verify`; fix what it reports.

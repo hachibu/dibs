@@ -205,3 +205,4 @@ pre-commit install             # run make test and the linters before each commi
 
 The real-bucket run needs AWS credentials. It creates and removes objects under a unique prefix
 `dibs-contract-test/` in the bucket.
+CI runs it nightly and on pushes to `main` once AWS is set up; see [docs/ci-aws-setup.md](docs/ci-aws-setup.md).
