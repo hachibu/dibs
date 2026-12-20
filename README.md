@@ -87,18 +87,20 @@ from Go and from the CLI are the same objects, so `dibs list` and `dibs watch` s
 
 ## How it works
 
-A lock is just a small file in your S3 bucket. If the file exists, someone has dibs. If it doesn't,
-it's up for grabs.
+Everything is built from one primitive: a small file in your S3 bucket. If the file exists, someone
+has dibs. If it doesn't, it's up for grabs.
 
-The trick is that S3 can be told "only save this file if nothing is there yet." S3 checks that and
-saves the file as a single step, so when ten agents try at the same moment, exactly one is told yes
-and the other nine are told no, politely. The one that got a yes holds the lock. Releasing it means deleting
-the file.
+### Mutex
 
-Locks also expire, so an agent that crashed (or wandered off) can't block everyone forever. The file records when the lock
-was taken and for how long. Once that time is up, the next caller can take it over. To make sure only
-one caller wins that takeover, it says "replace the file only if it is still the exact version I just
-read," and S3 refuses everyone but the first.
+A mutex is a single lock file. The trick is that S3 can be told "only save this file if nothing is
+there yet." S3 checks that and saves the file as a single step, so when ten agents try at the same
+moment, exactly one is told yes and the other nine are told no, politely. The one that got a yes holds
+the lock. Releasing it means deleting the file.
+
+Locks also expire, so an agent that crashed (or wandered off) can't block everyone forever. The file
+records when the lock was taken and for how long. Once that time is up, the next caller can take it
+over. To make sure only one caller wins that takeover, it says "replace the file only if it is still
+the exact version I just read," and S3 refuses everyone but the first.
 
 ```mermaid
 flowchart TD
@@ -117,5 +119,32 @@ Under the hood these are S3's conditional writes: `If-None-Match: *` to create t
 `If-Match` on the file's ETag (its version) to take over or delete it. Releasing also uses `If-Match`,
 so a holder that stalled past its lease can't delete the lock of whoever took over.
 
-One caveat: expiry depends on clocks, so a holder that freezes for longer than its lease may still
-believe it holds the lock. For anything critical, also have the protected resource reject stale callers.
+### Semaphore
+
+A semaphore that lets in up to N holders is just N mutexes. Each slot is an ordinary lock file at
+`KEY/slot-0` … `KEY/slot-(N-1)`, won, expired, taken over and released exactly like the mutex above.
+To get in, a caller makes one pass over the slots, starting at a random one so contenders spread out,
+and takes the first slot it wins. If every slot is held, it's full: the caller gives up, or waits until
+the soonest lease runs out (or the next poll) and tries again.
+
+```mermaid
+flowchart TD
+    A["Pick a random starting slot"] --> B["Try to take slot i<br/>(the mutex steps above)"]
+    B -->|"won"| H(["You hold slot i"])
+    B -->|"held by someone else"| N{"More slots<br/>to try?"}
+    N -->|"yes: next slot"| B
+    N -->|"no: all N are held"| W{"Waiting?"}
+    W -->|"no"| X(["Give up: full"])
+    W -->|"yes: until the soonest lease ends"| A
+```
+
+There is no shared counter to keep in step. Each slot is decided by its own conditional write, so
+there can never be more than N holders at once. Every caller must agree on N: one using fewer slots
+sees only part of the pool, and one using more lets extra holders in. Each attempt costs up to N S3
+requests, so semaphores suit pools of a few to a few dozen slots, not thousands. `dibs run --slots N`
+tells the command which slot it won in `$DIBS_SLOT`.
+
+### Caveat
+
+Expiry depends on clocks, so a holder that freezes for longer than its lease may still believe it
+holds the lock. For anything critical, also have the protected resource reject stale callers.
