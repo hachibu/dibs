@@ -51,7 +51,7 @@ KEY names the lock, e.g. locks/deploy. Flags can go before or after it.
   --wait        acquire: keep retrying until the lock is free
   --timeout D   acquire --wait: give up after this long
   --force       release/renew: act on a lock owned by someone else
-  -p PREFIX     list/watch: key prefix (default locks/)
+  -p PREFIX     list/watch: only show keys with this prefix (default: all)
   --slots N, -n N
                 acquire/run/release/renew/status: treat the key as a semaphore
                 with N slots, so up to N holders at once
@@ -175,7 +175,7 @@ func parseArgs(cmd string, args []string) settings {
 	fs.DurationVar(&c.opts.TTL, "ttl", 0, "")
 	fs.BoolVar(&c.opts.Wait, "wait", false, "")
 	fs.DurationVar(&c.opts.Timeout, "timeout", 0, "")
-	fs.StringVar(&c.opts.Prefix, "p", "locks/", "")
+	fs.StringVar(&c.opts.Prefix, "p", "", "")
 	fs.BoolVar(&c.opts.Force, "force", false, "")
 	fs.IntVar(&c.opts.Slots, "slots", 0, "")
 	fs.IntVar(&c.opts.Slots, "n", 0, "") // short for --slots

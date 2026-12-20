@@ -279,7 +279,7 @@ func (m watchModel) header() string {
 	}
 
 	return "🔒 " + gradientText("dibs watch", float64(m.tick)*0.02, purple, pink, cyan) + " " +
-		dimmed.Render(fmt.Sprintf("s3://%s/%s", m.st.Bucket(), m.prefix)) + " " + spin
+		dimmed.Render("s3://"+m.st.Bucket()+"/"+m.prefix) + " " + spin
 }
 
 func (m watchModel) View() string {

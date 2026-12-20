@@ -91,6 +91,15 @@ func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) er
 
 // Get returns the current lock and its ETag, or ErrNotHeld.
 func (s Store) Get(ctx context.Context) (*Lock, string, error) {
+	return s.get(ctx, false)
+}
+
+// ErrNotLock means an object exists but is not a dibs lock.
+var ErrNotLock = errors.New("object is not a dibs lock")
+
+// get reads the lock. In strict mode an object that is not lock JSON yields
+// ErrNotLock instead of being read as a legacy plain-text lock.
+func (s Store) get(ctx context.Context, strict bool) (*Lock, string, error) {
 	got, err := s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &s.key})
 	if err != nil {
 		if IsCode(err, "NoSuchKey") {
@@ -108,8 +117,12 @@ func (s Store) Get(ctx context.Context) (*Lock, string, error) {
 	}
 
 	var l Lock
-	if json.Unmarshal(b, &l) != nil { // tolerate plain-text locks from older versions
-		l = Lock{Owner: string(b)}
+	if json.Unmarshal(b, &l) != nil || (strict && l.Owner == "") {
+		if strict {
+			return nil, "", ErrNotLock
+		}
+
+		l = Lock{Owner: string(b)} // tolerate plain-text locks from older versions
 	}
 
 	return &l, aws.ToString(got.ETag), nil
@@ -200,7 +213,8 @@ type Entry struct {
 	Lock Lock
 }
 
-// List returns every lock object under prefix (capped at 200).
+// List returns every lock object under prefix (capped at 200), skipping
+// objects that are not dibs locks.
 func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 	var out []Entry
 
@@ -214,9 +228,9 @@ func (s Store) List(ctx context.Context, prefix string) ([]Entry, error) {
 		for _, o := range page.Contents {
 			k := aws.ToString(o.Key)
 
-			l, _, err := Store{c: s.c, bucket: s.bucket, key: k}.Get(ctx)
-			if errors.Is(err, ErrNotHeld) {
-				continue // released while listing
+			l, _, err := Store{c: s.c, bucket: s.bucket, key: k}.get(ctx, true)
+			if errors.Is(err, ErrNotHeld) || errors.Is(err, ErrNotLock) {
+				continue // released while listing, or not a dibs object
 			}
 
 			if err != nil {
