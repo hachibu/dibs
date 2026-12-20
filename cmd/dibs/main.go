@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
@@ -172,6 +173,36 @@ func parseArgs(cmd string, args []string) settings {
 	return c
 }
 
+const noRegionHelp = `dibs: no AWS region is set.
+
+  Pick the region for your bucket, then try again:
+    export AWS_REGION=us-west-2
+  or save it for good:
+    aws configure set region us-west-2
+`
+
+const noCredentialsHelp = `dibs: could not find AWS credentials.
+
+  Set them up with one of:
+    aws configure                  an access key and secret
+    aws sso login                  if your account uses SSO (also run this when a login expires)
+    export AWS_PROFILE=<name>      to use a profile from ~/.aws/config
+    export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+
+  AWS said: %v
+`
+
+// checkCredentials fails early, with fix-it steps, instead of letting the first S3 call fail obscurely.
+func checkCredentials(cfg aws.Config) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	_, err := cfg.Credentials.Retrieve(ctx)
+	if err != nil {
+		exitf(1, noCredentialsHelp, err)
+	}
+}
+
 func newStore(c settings) lock.Store {
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
@@ -184,8 +215,10 @@ func newStore(c settings) lock.Store {
 	}
 
 	if region == "" {
-		exitf(1, "no AWS region configured (set AWS_REGION or run `aws configure`)\n")
+		exitf(1, noRegionHelp)
 	}
+
+	checkCredentials(cfg)
 
 	client := s3.NewFromConfig(cfg, func(o *s3.Options) { o.Region = region })
 

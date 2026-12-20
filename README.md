@@ -12,5 +12,3 @@ caller can create it.
 go install github.com/hachibu/dibs/cmd/dibs@latest
 dibs init   # creates a bucket and saves it as your default
 ```
-
-Needs Go and AWS credentials with a region (`AWS_REGION` or `~/.aws/config`).
