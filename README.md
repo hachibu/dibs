@@ -183,8 +183,9 @@ sequenceDiagram
 
 There is no shared counter to keep in step. Each slot is decided by its own conditional write, so
 there can never be more than N holders at once. Every caller must agree on N: one using fewer slots
-sees only part of the pool, and one using more lets extra holders in. Each attempt costs up to N S3
-requests, so semaphores suit pools of a few to a few dozen slots, not thousands.
+sees only part of the pool, and one using more lets extra holders in. Each attempt costs up to 2N S3
+requests (a refused write and a read per slot), so semaphores suit pools of a few to a few dozen
+slots, not thousands.
 
 ### Caveat
 

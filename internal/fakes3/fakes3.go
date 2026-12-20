@@ -33,10 +33,13 @@ type Server struct {
 	mu   sync.Mutex
 	objs map[string]object
 	ops  map[string]int
+	reqs map[string]int
 }
 
 // New returns an empty fake S3.
-func New() *Server { return &Server{objs: map[string]object{}, ops: map[string]int{}} }
+func New() *Server {
+	return &Server{objs: map[string]object{}, ops: map[string]int{}, reqs: map[string]int{}}
+}
 
 // Ops reports how many requests of each method were served.
 func (s *Server) Ops() map[string]int {
@@ -47,6 +50,43 @@ func (s *Server) Ops() map[string]int {
 	maps.Copy(out, s.ops)
 
 	return out
+}
+
+// Requests reports requests served since the last ResetRequests, keyed by
+// "GET", "PUT", "DELETE" and "LIST". A PUT or DELETE carrying If-None-Match or
+// If-Match is counted under "PUT-conditional" or "DELETE-conditional" instead.
+func (s *Server) Requests() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	out := make(map[string]int, len(s.reqs))
+	maps.Copy(out, s.reqs)
+
+	return out
+}
+
+// ResetRequests zeroes the Requests counters.
+func (s *Server) ResetRequests() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	clear(s.reqs)
+}
+
+// countRequest classifies r for Requests. Callers hold s.mu.
+func (s *Server) countRequest(r *http.Request, key string) {
+	name := r.Method
+
+	switch {
+	case key == "" && r.Method == http.MethodGet:
+		name = "LIST"
+	case r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Match") != "":
+		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+			name += "-conditional"
+		}
+	}
+
+	s.reqs[name]++
 }
 
 func fail(w http.ResponseWriter, status int, code string) {
@@ -62,6 +102,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 
 	s.ops[r.Method]++
+	s.countRequest(r, key)
 
 	switch {
 	case key == "" && r.Method == http.MethodPut:
