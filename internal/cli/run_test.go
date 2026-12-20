@@ -18,8 +18,4 @@ func TestSlotOf(t *testing.T) {
 	if _, ok := slotOf(base, base, Options{}); ok {
 		t.Fatal("a plain lock has no slot")
 	}
-
-	if _, ok := slotOf(base, sem.Slot(1), Options{Slots: 3, Rate: true}); ok {
-		t.Fatal("a rate limit permit has no slot")
-	}
 }

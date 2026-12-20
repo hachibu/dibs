@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"time"
 
 	"github.com/hachibu/dibs/pkg/dibs"
@@ -66,34 +65,6 @@ func ExampleSemaphore_Do() { //nolint:testableexamples // needs a real bucket
 	err = gpus.Do(ctx, train)
 	if err != nil {
 		log.Fatal(err)
-	}
-}
-
-func ExampleRateLimiter_Wait() { //nolint:testableexamples // needs a real bucket
-	ctx := context.Background()
-
-	c, err := dibs.NewFromEnv(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	// Every crawler, on every machine, shares 5 requests per 2 seconds to this site.
-	lim := c.RateLimiter("crawl/example.com", 5, 2*time.Second)
-
-	for _, url := range []string{"https://example.com/", "https://example.com/about"} {
-		if err := lim.Wait(ctx); err != nil {
-			log.Fatal(err)
-		}
-
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			log.Print(err)
-			continue
-		}
-
-		_ = resp.Body.Close()
 	}
 }
 

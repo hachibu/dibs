@@ -1,18 +1,18 @@
-// Command crawler is a small web crawler that shares one rate limit with every
-// other copy of itself, on any machine, through a dibs semaphore in S3.
+// Command crawler is a small web crawler that shares a concurrency limit with
+// every other copy of itself, on any machine, through a dibs semaphore in S3.
 //
-// Each request first waits on a dibs.RateLimiter, so across all crawlers at
-// most N requests start per window.
+// Each request runs inside a dibs.Semaphore, so across all crawlers at most N
+// requests are in flight at once.
 //
-// With no -url it crawls a built-in demo site that answers 429 Too Many
-// Requests when it's hit faster than the limit, and prints a per-second tally.
-// Try -no-dibs to see what happens without the limit.
+// With no -url it crawls a built-in demo site that answers 503 Service
+// Unavailable when more than N requests hit it at the same time, and prints
+// a per-second tally. Try -no-dibs to see what happens without the limit.
 //
 // To see the limit hold across processes, serve the demo site once and point
 // several crawlers at it:
 //
-//	go run ./examples/crawler -serve 127.0.0.1:8080 -rate 2/1s
-//	go run ./examples/crawler -url http://127.0.0.1:8080/ -rate 2/1s   # in 3 terminals
+//	go run ./examples/crawler -serve 127.0.0.1:8080 -slots 2
+//	go run ./examples/crawler -url http://127.0.0.1:8080/ -slots 2   # in 3 terminals
 package main
 
 import (
@@ -50,24 +50,23 @@ func run() error {
 	var (
 		bucket  = flag.String("b", os.Getenv("DIBS_BUCKET"), "S3 bucket (env DIBS_BUCKET)")
 		key     = flag.String("k", "", "semaphore key (default crawl/<host>)")
-		rate    = flag.String("rate", "2/1s", "at most N requests per window, shared by every crawler on this key")
+		slots   = flag.Int("slots", 2, "at most N requests in flight at once, shared by every crawler on this key")
 		workers = flag.Int("workers", 6, "concurrent fetchers in this process")
 		maxN    = flag.Int("max", 15, "stop after this many pages")
 		start   = flag.String("url", "", "where to start (default: a built-in demo site)")
 		serve   = flag.String("serve", "", "only serve the demo site on this address and log hits")
-		noDibs  = flag.Bool("no-dibs", false, "crawl without the rate limit, to compare")
+		noDibs  = flag.Bool("no-dibs", false, "crawl without the limit, to compare")
 	)
 
 	flag.Parse()
 
-	n, window, err := parseRate(*rate)
-	if err != nil {
-		return fmt.Errorf("-rate: %w", err)
+	if *slots < 1 {
+		return errSlots
 	}
 
 	if *serve != "" {
-		site := newDemoSite(n, window, true)
-		log.Printf("demo site on http://%s/ allows %d requests per %s, else 429", *serve, n, window)
+		site := newDemoSite(*slots, true)
+		log.Printf("demo site: %d at once, else 503", *slots)
 
 		srv := &http.Server{Addr: *serve, Handler: site, ReadHeaderTimeout: 5 * time.Second}
 
@@ -77,7 +76,7 @@ func run() error {
 	var site *demoSite
 
 	if *start == "" {
-		site = newDemoSite(n, window, false)
+		site = newDemoSite(*slots, false)
 		srv := httptest.NewServer(site)
 
 		defer srv.Close()
@@ -101,14 +100,14 @@ func run() error {
 			return errNoBucket
 		}
 
-		dl, err := newDibsLimiter(*bucket, *key, n, window)
+		dl, err := newDibsLimiter(*bucket, *key, *slots)
 		if err != nil {
 			return err
 		}
 
 		lim = dl
 
-		_, _ = fmt.Fprintf(out, "rate limit: %d per %s, shared through s3://%s/%s\n", n, window, *bucket, *key)
+		_, _ = fmt.Fprintf(out, "concurrency limit: %d at once, shared through s3://%s/%s\n", *slots, *bucket, *key)
 	}
 
 	c := &crawler{lim: lim, host: u.Host, max: *maxN, t0: time.Now(), seen: map[string]bool{}}
@@ -123,21 +122,21 @@ func run() error {
 
 var (
 	errNoBucket = errors.New("need a bucket: -b or DIBS_BUCKET (or run ./examples/fakes3, see its doc comment)")
-	errRate     = errors.New("want N/DURATION like 5/10s, with a whole number of seconds")
+	errSlots    = errors.New("-slots must be at least 1")
 )
 
-// limiter blocks until one more request may go out.
+// limiter runs fn once a request may go out, and frees its place when fn returns.
 type limiter interface {
-	Wait(ctx context.Context) error
+	Do(ctx context.Context, fn func(context.Context) error) error
 }
 
 type noLimit struct{}
 
-func (noLimit) Wait(context.Context) error { return nil }
+func (noLimit) Do(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
 
-// newDibsLimiter is the whole integration: a dibs.RateLimiter shared by every
+// newDibsLimiter is the whole integration: a dibs.Semaphore shared by every
 // crawler that uses the same bucket and key.
-func newDibsLimiter(bucket, key string, n int, window time.Duration) (*dibs.RateLimiter, error) {
+func newDibsLimiter(bucket, key string, n int) (*dibs.Semaphore, error) {
 	cfg, err := config.LoadDefaultConfig(context.Background())
 	if err != nil {
 		return nil, err
@@ -150,7 +149,7 @@ func newDibsLimiter(bucket, key string, n int, window time.Duration) (*dibs.Rate
 	host, _ := os.Hostname()
 	c := dibs.New(s3.NewFromConfig(cfg), bucket, dibs.WithOwner(fmt.Sprintf("crawler@%s (pid %d)", host, os.Getpid())))
 
-	return c.RateLimiter(key, n, window), nil
+	return c.Semaphore(key, n), nil
 }
 
 type crawler struct {
@@ -194,27 +193,40 @@ func (c *crawler) fetch(worker int, page string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	err := c.lim.Wait(ctx)
-	if err != nil {
-		log.Printf("w%d limiter: %v", worker, err)
-		return
-	}
+	var (
+		status int
+		body   []byte
+	)
 
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, page, nil)
-	req.Header.Set("User-Agent", "dibs-crawler-example")
+	// The request is the only part that holds a slot; parsing the page does not.
+	err := c.lim.Do(ctx, func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, page, nil)
+		if err != nil {
+			return err
+		}
 
-	resp, err := http.DefaultClient.Do(req)
+		req.Header.Set("User-Agent", "dibs-crawler-example")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+
+		defer func() { _ = resp.Body.Close() }()
+
+		status = resp.StatusCode
+		body, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+
+		return nil
+	})
 	if err != nil {
 		log.Printf("w%d %s: %v", worker, page, err)
 		return
 	}
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	_ = resp.Body.Close()
+	_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %d  %s\n", time.Since(c.t0).Seconds(), worker, status, page)
 
-	_, _ = fmt.Fprintf(out, "%6.2fs  w%d  %d  %s\n", time.Since(c.t0).Seconds(), worker, resp.StatusCode, page)
-
-	if resp.StatusCode != http.StatusOK {
+	if status != http.StatusOK {
 		return
 	}
 
@@ -243,22 +255,25 @@ func (c *crawler) enqueue(u string) {
 	c.queue <- u // never blocks: the buffer holds max URLs
 }
 
-// demoSite is a fake website with a strict rate limit: more than n requests
-// in any window gets 429.
+// demoSite is a fake website that can only serve n requests at the same time:
+// a request that arrives while n others are in flight gets a 503.
 type demoSite struct {
-	n      int
-	window time.Duration
-	live   bool
+	n    int
+	live bool
 
-	mu   sync.Mutex
-	t0   time.Time
-	hits []time.Time // accepted requests, for the sliding window
-	ok   map[int]int // per second since t0
-	shed map[int]int
+	mu       sync.Mutex
+	t0       time.Time
+	inflight int
+	peak     int         // most requests in flight at once
+	ok       map[int]int // per second since t0
+	shed     map[int]int
 }
 
-func newDemoSite(n int, window time.Duration, live bool) *demoSite {
-	d := &demoSite{n: n, window: window, live: live, t0: time.Now(), ok: map[int]int{}, shed: map[int]int{}}
+// work is how long the site takes to answer, long enough for requests to overlap.
+const work = 300 * time.Millisecond
+
+func newDemoSite(n int, live bool) *demoSite {
+	d := &demoSite{n: n, live: live, t0: time.Now(), ok: map[int]int{}, shed: map[int]int{}}
 	if live {
 		go d.logLoop()
 	}
@@ -266,40 +281,29 @@ func newDemoSite(n int, window time.Duration, live bool) *demoSite {
 	return d
 }
 
-// grace absorbs the S3 round trip between taking a permit and the request landing.
-const grace = 150 * time.Millisecond
-
 func (d *demoSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 
-	now := time.Now()
-	sec := int(now.Sub(d.t0).Seconds())
+	sec := int(time.Since(d.t0).Seconds())
 
-	recent := d.hits[:0]
-	for _, h := range d.hits {
-		if now.Sub(h) < d.window-grace {
-			recent = append(recent, h)
-		}
-	}
-
-	d.hits = recent
-
-	throttled := len(d.hits) >= d.n
-	if throttled {
+	if d.inflight >= d.n {
 		d.shed[sec]++
-	} else {
-		d.hits = append(d.hits, now)
-		d.ok[sec]++
-	}
+		d.mu.Unlock()
+		http.Error(w, "too busy", http.StatusServiceUnavailable)
 
-	d.mu.Unlock()
-
-	if throttled {
-		http.Error(w, "slow down", http.StatusTooManyRequests)
 		return
 	}
 
-	time.Sleep(30 * time.Millisecond) // pretend to work
+	d.inflight++
+	d.peak = max(d.peak, d.inflight)
+	d.ok[sec]++
+	d.mu.Unlock()
+
+	time.Sleep(work) // pretend to work
+
+	d.mu.Lock()
+	d.inflight--
+	d.mu.Unlock()
 
 	// Every page links to a few others, so the crawl fans out.
 	var page int
@@ -320,25 +324,17 @@ func (d *demoSite) report() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	last := 0
-	for s := range d.ok {
-		last = max(last, s)
+	_, _ = fmt.Fprintf(out, "\ndemo site (handles %d at once): peak %d in flight, %d served, %d turned away (503)\n",
+		d.n, d.peak, sum(d.ok), sum(d.shed))
+}
+
+func sum(m map[int]int) int {
+	t := 0
+	for _, v := range m {
+		t += v
 	}
 
-	for s := range d.shed {
-		last = max(last, s)
-	}
-
-	_, _ = fmt.Fprintf(out, "\ndemo site, per second (limit %d per %s):\n", d.n, d.window)
-
-	total := 0
-
-	for s := 0; s <= last; s++ {
-		_, _ = fmt.Fprintf(out, "  %3ds  %-12s %s\n", s, strings.Repeat("█", d.ok[s]), throttledText(d.shed[s]))
-		total += d.shed[s]
-	}
-
-	_, _ = fmt.Fprintf(out, "  429s: %d\n", total)
+	return t
 }
 
 func throttledText(n int) string {
@@ -346,43 +342,18 @@ func throttledText(n int) string {
 		return ""
 	}
 
-	return fmt.Sprintf("%d throttled (429)", n)
+	return fmt.Sprintf("%d turned away (503)", n)
 }
 
 func (d *demoSite) logLoop() {
 	for range time.Tick(time.Second) {
 		d.mu.Lock()
 		sec := int(time.Since(d.t0).Seconds()) - 1
-		ok, shed := d.ok[sec], d.shed[sec]
+		ok, shed, peak := d.ok[sec], d.shed[sec], d.peak
 		d.mu.Unlock()
 
 		if ok+shed > 0 {
-			log.Printf("%-10s %d ok  %s", strings.Repeat("█", ok), ok, throttledText(shed))
+			log.Printf("%2d ok  %-22s peak in flight %d (limit %d)", ok, throttledText(shed), peak, d.n)
 		}
 	}
-}
-
-// parseRate reads N/D, e.g. 5/10s or 2/s.
-func parseRate(s string) (int, time.Duration, error) {
-	ns, ds, ok := strings.Cut(s, "/")
-
-	var n int
-	if _, err := fmt.Sscan(ns, &n); !ok || err != nil || n < 1 {
-		return 0, 0, fmt.Errorf("%w, got %q", errRate, s)
-	}
-
-	if ds != "" && !strings.ContainsAny(ds[:1], "0123456789") {
-		ds = "1" + ds
-	}
-
-	d, err := time.ParseDuration(ds)
-	if err != nil {
-		return 0, 0, err
-	}
-
-	if d < time.Second || d%time.Second != 0 {
-		return 0, 0, fmt.Errorf("%w, got %s", errRate, d)
-	}
-
-	return n, d, nil
 }

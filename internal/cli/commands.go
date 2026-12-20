@@ -74,14 +74,11 @@ func jitter() time.Duration { return time.Duration(rand.Int64N(int64(100 * time.
 func acquiredText(got lock.Store, req Options, prev *lock.Lock) string {
 	msg := fmt.Sprintf("acquired %s as %s", got.Key(), req.Owner)
 
-	switch {
-	case req.TTL > 0 && req.Rate:
-		msg += fmt.Sprintf(" (rate %d per %s)", req.Slots, lock.Dur(req.TTL))
-	case req.TTL > 0:
+	if req.TTL > 0 {
 		msg += fmt.Sprintf(" (lease %s)", lock.Dur(req.TTL))
 	}
 
-	if prev != nil && !req.Rate { // in rate mode taking over expired permits is the normal case
+	if prev != nil {
 		msg += ", took over expired lock from " + prev.Owner
 	}
 

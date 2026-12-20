@@ -19,12 +19,11 @@ import (
 // Run takes the lock, runs the command with your terminal attached, keeps the
 // lease renewed, then releases. It exits with the command's exit code.
 //
-// With --slots (but not --rate), the command gets DIBS_SLOT=N in its
+// With --slots, the command gets DIBS_SLOT=N in its
 // environment, the 0-based slot it holds, so a pool of N things (boards, GPUs,
 // ports) can be handed out one each.
 //
-// With --slots, st becomes whichever slot was won. With --rate the permit is
-// neither renewed nor released: it simply expires at the end of its window.
+// With --slots, st becomes whichever slot was won.
 func Run(st lock.Store, req Options) int {
 	base := st
 
@@ -89,10 +88,6 @@ func Run(st lock.Store, req Options) int {
 		code = exitCode(err)
 	}
 
-	if req.Rate {
-		return code // the permit stays until its window ends; that's what limits the rate
-	}
-
 	ctx, cancel := ctx30()
 	defer cancel()
 
@@ -110,10 +105,6 @@ func Run(st lock.Store, req Options) int {
 }
 
 func renewLoop(st lock.Store, req Options, stop <-chan struct{}) {
-	if req.Rate {
-		return // a rate permit must run out on schedule, never be extended
-	}
-
 	t := time.NewTicker(req.TTL / 3)
 	defer t.Stop()
 
@@ -200,7 +191,7 @@ func shareLoop(st lock.Store, t *tailBuf, stop <-chan struct{}) {
 
 // slotOf reports which slot of the semaphore at base got is, if req is one.
 func slotOf(base, got lock.Store, req Options) (int, bool) {
-	if req.Slots == 0 || req.Rate {
+	if req.Slots == 0 {
 		return 0, false
 	}
 

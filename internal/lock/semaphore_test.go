@@ -135,11 +135,11 @@ func TestSemaphoreNeverExceedsN(t *testing.T) {
 	}
 }
 
-func TestRateLimitPermitsFreeUpWhenLeasesExpire(t *testing.T) {
+func TestExpiredSlotsAreTakenOver(t *testing.T) {
 	ctx := context.Background()
-	sem := lock.NewSemaphore(newStore(t, "crawl/example.com"), 2)
+	sem := lock.NewSemaphore(newStore(t, "locks/pool"), 2)
 
-	// Two permits taken 2s ago with a 1s window have expired; the third is live.
+	// Two slots taken 2s ago with a 1s lease have expired; the third is live.
 	old := time.Now().Add(-2 * time.Second)
 	for _, o := range []string{"a", "b"} {
 		if _, err := acquire(ctx, t, sem, lock.Lock{Owner: o, AcquiredAt: old, TTLSeconds: 1}); err != nil {
@@ -150,11 +150,11 @@ func TestRateLimitPermitsFreeUpWhenLeasesExpire(t *testing.T) {
 	// Both slots are expired, so the next two calls take them over...
 	for _, o := range []string{"c", "d"} {
 		if _, err := acquire(ctx, t, sem, lock.Lock{Owner: o, AcquiredAt: time.Now(), TTLSeconds: 1}); err != nil {
-			t.Fatalf("%s should take over an expired permit: %v", o, err)
+			t.Fatalf("%s should take over an expired slot: %v", o, err)
 		}
 	}
 
-	// ...and the window is now full until those leases run out.
+	// ...and the semaphore is now full until those leases run out.
 	_, err := acquire(ctx, t, sem, lock.Lock{Owner: "e", AcquiredAt: time.Now(), TTLSeconds: 1})
 
 	var fe *lock.FullError
@@ -163,7 +163,7 @@ func TestRateLimitPermitsFreeUpWhenLeasesExpire(t *testing.T) {
 	}
 
 	if d := fe.NextFree(); d <= 0 || d > time.Second {
-		t.Fatalf("NextFree = %s, want within the 1s window", d)
+		t.Fatalf("NextFree = %s, want within the 1s lease", d)
 	}
 }
 

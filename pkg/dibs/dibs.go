@@ -1,4 +1,4 @@
-// Package dibs gives Go programs global locks, semaphores and rate limits
+// Package dibs gives Go programs global locks and semaphores
 // that work across processes and machines, with nothing to run but an S3
 // bucket.
 //
@@ -16,10 +16,6 @@
 //
 //	// Up to 4 at a time:
 //	err = c.Semaphore("locks/gpu", 4).Do(ctx, train)
-//
-//	// At most 10 calls per second, shared by every process:
-//	lim := c.RateLimiter("rate/partner-api", 10, time.Second)
-//	if err := lim.Wait(ctx); err != nil { ... }
 //
 // Locks taken through the SDK and through the dibs command line are the same
 // objects, so `dibs list` and `dibs watch` show both.

@@ -14,13 +14,8 @@ import (
 // slot is won, expired, taken over and released exactly like a single lock, and
 // `list`/`watch` show the slots without any changes.
 //
-// Two ways to use it:
-//
-//   - Concurrency limit: acquire a slot, do the work, release it. At most N
-//     holders run at the same time.
-//   - Rate limit: acquire a slot with a TTL equal to the window and never
-//     release it. A slot frees up only when its lease runs out, so at most N
-//     acquisitions succeed in any window of that length (N per TTL).
+// Acquire a slot, do the work, release it: at most N holders run at the same
+// time.
 //
 // Every caller must agree on N: a caller using fewer slots only sees part of
 // the semaphore, and one using more lets extra holders in.

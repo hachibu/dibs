@@ -3,7 +3,6 @@ package dibs
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/hachibu/dibs/internal/lock"
 )
@@ -95,63 +94,4 @@ func (s *Semaphore) Holders(ctx context.Context) ([]Holder, error) {
 	}
 
 	return out, nil
-}
-
-// RateLimiter allows at most N events per window, shared by every process
-// using the same key: think golang.org/x/time/rate, but global.
-//
-// Each event takes a slot of an N-slot semaphore with a lease one window long
-// and never gives it back; the slot frees up when the lease runs out. Windows
-// are whole seconds (rounded up), so for high rates use a bigger N and a
-// longer window: 50 per 10s rather than 5 per second. Each Wait costs a few S3
-// requests, so this suits limits of a few to a few dozen per second.
-type RateLimiter struct {
-	c      *Client
-	sem    lock.Semaphore
-	window time.Duration
-}
-
-// RateLimiter allows n events per window at key.
-func (c *Client) RateLimiter(key string, n int, window time.Duration) *RateLimiter {
-	return &RateLimiter{c: c, sem: lock.NewSemaphore(c.st.At(key), n), window: max(ceilSecond(window), time.Second)}
-}
-
-// Limit is the number of events allowed per Window.
-func (r *RateLimiter) Limit() int { return r.sem.Size() }
-
-// Window is the length of the rate window.
-func (r *RateLimiter) Window() time.Duration { return r.window }
-
-func (r *RateLimiter) try(ctx context.Context) (lock.Store, error) {
-	n, _, err := r.sem.TryAcquire(ctx, newLock(r.c.owner, r.window))
-	if err != nil {
-		return lock.Store{}, heldErr(r.sem.Key(), err)
-	}
-
-	return r.sem.Slot(n), nil
-}
-
-// Allow takes a permit if one is free now. It reports false (and no error)
-// when the limit has been reached for this window.
-func (r *RateLimiter) Allow(ctx context.Context) (bool, error) {
-	for {
-		_, err := r.try(ctx)
-
-		switch {
-		case err == nil:
-			return true, nil
-		case errors.Is(err, lock.ErrRace):
-			continue
-		case errors.Is(err, ErrHeld):
-			return false, nil
-		}
-
-		return false, err
-	}
-}
-
-// Wait blocks until a permit is free, or ctx ends.
-func (r *RateLimiter) Wait(ctx context.Context) error {
-	_, err := waitFor(ctx, r.c.poll, r.try)
-	return err
 }
