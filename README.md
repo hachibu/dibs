@@ -45,7 +45,7 @@ You need an S3 bucket: set `DIBS_BUCKET=<your-bucket>`, or run `dibs init` to cr
 # Mutex: one at a time, wherever they're started
 dibs run locks/deploy -- ./deploy.sh
 
-# Semaphore: up to 2 at a time. The command learns which slot it won in $DIBS_SLOT (0, 1, ...)
+# Semaphore: up to 2 at a time
 dibs run locks/gpu -n 2 -- ./train.sh
 
 dibs status locks/deploy    # exit 0 if free, 1 if held (add -n N for a semaphore)
@@ -182,8 +182,7 @@ sequenceDiagram
 There is no shared counter to keep in step. Each slot is decided by its own conditional write, so
 there can never be more than N holders at once. Every caller must agree on N: one using fewer slots
 sees only part of the pool, and one using more lets extra holders in. Each attempt costs up to N S3
-requests, so semaphores suit pools of a few to a few dozen slots, not thousands. `dibs run -n N` (or `--slots N`)
-tells the command which slot it won in `$DIBS_SLOT`.
+requests, so semaphores suit pools of a few to a few dozen slots, not thousands.
 
 ### Caveat
 

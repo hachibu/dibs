@@ -6,8 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -16,15 +14,7 @@ import (
 
 // Run takes the lock, runs the command with your terminal attached, keeps the
 // lease renewed, then releases. It exits with the command's exit code.
-//
-// With --slots, the command gets DIBS_SLOT=N in its
-// environment, the 0-based slot it holds, so a pool of N things (boards, GPUs,
-// ports) can be handed out one each.
-//
-// With --slots, st becomes whichever slot was won.
 func Run(st lock.Store, req Options) int {
-	base := st
-
 	st, code := acquire(st, req, os.Stderr)
 	if code != 0 {
 		return code
@@ -32,10 +22,6 @@ func Run(st lock.Store, req Options) int {
 
 	cmd := exec.CommandContext(context.Background(), req.Argv[0], req.Argv[1:]...) //nolint:gosec // running the user's command is the point
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-
-	if n, ok := slotOf(base, st, req); ok { // tell the command which slot it won
-		cmd.Env = append(os.Environ(), "DIBS_SLOT="+strconv.Itoa(n))
-	}
 
 	sig := make(chan os.Signal, 2) // forward Ctrl+C / SIGTERM so we still get to release
 
@@ -105,15 +91,4 @@ func renewLoop(st lock.Store, req Options, stop <-chan struct{}) {
 			cancel()
 		}
 	}
-}
-
-// slotOf reports which slot of the semaphore at base got is, if req is one.
-func slotOf(base, got lock.Store, req Options) (int, bool) {
-	if req.Slots == 0 {
-		return 0, false
-	}
-
-	n, err := strconv.Atoi(strings.TrimPrefix(got.Key(), base.Key()+"/slot-"))
-
-	return n, err == nil
 }
