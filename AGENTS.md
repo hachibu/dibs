@@ -1,0 +1,82 @@
+# AGENTS.md
+
+Notes for coding agents working on dibs. The README covers what dibs is and how to use it;
+this file covers how to change it.
+
+## Layout
+
+- `cmd/dibs`: the CLI entry point. Parses flags, builds a store, dispatches. Only `main` exits.
+- `internal/cli`: the plain, scriptable commands (acquire, release, run, status, list, renew,
+  init).
+- `internal/tui`: the `dibs watch` full-screen dashboard (bubbletea, lipgloss).
+- `internal/lock`: the lock engine on S3 conditional writes (`If-None-Match: *`, `If-Match`).
+- `internal/config`: the saved default bucket and owner detection.
+- `internal/s3test`: an in-memory S3 server for tests (`s3test.New()`), named like `httptest`.
+  It serves only what dibs uses.
+- `internal/clocktest`: a fake clock you advance by hand, so expiry tests don't sleep.
+- `pkg/dibs`: the public Go SDK (Mutex, Semaphore, Lease). Changing its exported API is a
+  breaking change for importers.
+- `demo/`: the README's demo GIFs (VHS `.tape` files) and the crawler example program.
+
+## Checks
+
+| Command | What it runs |
+|---|---|
+| `make test` | Every offline test: race detector, property (model) tests, fuzz seeds, the S3 contract test against `s3test`, goleak. |
+| `make unit` | `go test -race` without the `integration` build tag. |
+| `make lint` | golangci-lint (nearly every linter, see `.golangci.yml`), nilaway, actionlint, `go mod tidy -diff`. |
+| `make check` | `make lint` and `make test`. Run it before pushing. |
+| `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
+| `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
+| `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. |
+
+Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
+skip it with `--no-verify`; fix what it reports.
+
+## Making a change
+
+`main` is protected: no direct pushes, no bypass, squash merges only, signed commits.
+
+1. Branch from the latest `main`.
+2. Raise `VERSION` (`vX.Y.Z`) above both `main`'s and the latest tag, or the `version` check
+   fails. Patch for fixes and internal changes, minor for new features or anything that breaks
+   `pkg/dibs` while dibs is v0.
+3. Write the PR description as release notes: it becomes the GitHub release's notes when the
+   PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
+   with a line saying whether the command line or the public Go SDK changed.
+4. The PR needs the required checks (`test`, `lint`, `version`) to pass, and must be up to
+   date with `main`. `test-macos` runs too; treat a failure there as real.
+5. On merge, CI runs `make test`, tags `VERSION`, publishes the GitHub release, and checks that
+   `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that version.
+
+Things that catch people out:
+
+- Open PRs that each raise `VERSION` conflict on it. Merge them one at a time and rebase the
+  next onto `main`, keeping its own version.
+- Don't stack a PR on another PR's branch: deleting the base branch on merge closes the stacked
+  PR for good.
+- Tags are created by CI. Run `git fetch --tags` after a release, or local builds will report
+  an older version.
+- Dependabot PRs pass the `version` check without a bump; they ship with the next release.
+
+## Code style
+
+The code follows the [Uber Go style guide](https://github.com/uber-go/guide), and the linters
+enforce most of it.
+
+- Lines are at most 99 characters. `golangci-lint fmt ./...` wraps code (golines), but not
+  comments or strings. When golines wraps a call, check that any `//nolint` comment is still on
+  the line it applies to; if not, put it on its own line above the statement.
+- Exit only in `main`: return errors (the CLI uses `exitError` to carry an exit code), and
+  parse flags with `flag.ContinueOnError`.
+- No mutable package-level variables. The dashboard's colors, styles and animation frames are
+  the only exception, excluded by path in `.golangci.yml`.
+- A type's exported methods come before its unexported ones, and a constructor comes right
+  after its type.
+- `//nolint` needs a linter name and a reason: `//nolint:gosec // why`.
+- Every test package has a `TestMain` that calls `goleak.VerifyTestMain`. Tests that take a
+  lease must release it, or goleak fails the package.
+- Use `s3test` and `clocktest` rather than mocks: they are working fakes, so the same contract
+  test runs against them and against real S3.
+- User-facing CLI output is plain text written with `fmt` to stdout or stderr; there is no
+  logging library.
