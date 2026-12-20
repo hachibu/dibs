@@ -1,7 +1,6 @@
 # Three agents race for one staging-deploy lock. Render from the repo root:
 #   DIBS_BUCKET=<an existing bucket> vhs demo/agents.tape   (needs vhs and tmux)
 Output demo/agents.gif
-Output demo/agents.mp4
 
 Set Shell "bash"
 Set FontSize 15
