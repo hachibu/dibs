@@ -16,6 +16,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      released: ${{ steps.tag.outputs.released }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,6 +29,7 @@ jobs:
       - name: Test before tagging
         run: make test
       - name: Tag and publish the release
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -57,3 +61,25 @@ jobs:
           else
             gh release create "$version" --verify-tag --title "$version" --generate-notes
           fi
+          echo "released=true" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+  # Installs the CLI and imports the SDK at the new tag the way users do: through
+  # proxy.golang.org and sum.golang.org, outside the checkout. Runs only after a real release.
+  smoke-test:
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install and import ${{ needs.release.outputs.version }} from the Go proxy
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: .github/scripts/smoke-test-release.sh "$VERSION"
