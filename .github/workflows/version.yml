@@ -26,3 +26,10 @@ jobs:
       - name: VERSION is bumped
         if: github.event.pull_request.user.login != 'dependabot[bot]'
         run: .github/scripts/check-version-bump.sh "origin/${{ github.base_ref }}"
+      - uses: actions/setup-go@v7
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        with:
+          go-version-file: go.mod
+      - name: VERSION matches the API changes (gorelease)
+        if: github.event.pull_request.user.login != 'dependabot[bot]'
+        run: make api

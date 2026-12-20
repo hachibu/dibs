@@ -26,6 +26,7 @@ this file covers how to change it.
 | `make unit` | `go test -race` without the `integration` build tag. |
 | `make lint` | golangci-lint (nearly every linter, see `.golangci.yml`), nilaway, actionlint, `go mod tidy -diff`. |
 | `make check` | `make lint` and `make test`. Run it before pushing. |
+| `make api` | gorelease against the latest tag: lists API changes and fails unless `VERSION` is a valid bump for them (enforced from v1). Needs a clean working tree (commit first). |
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
 | `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. CI runs it nightly and on pushes to `main` once configured (see `docs/ci-aws-setup.md`). |
@@ -40,7 +41,10 @@ skip it with `--no-verify`; fix what it reports.
 1. Branch from the latest `main`.
 2. Raise `VERSION` (`vX.Y.Z`) above both `main`'s and the latest tag, or the `version` check
    fails. Patch for fixes and internal changes, minor for new features or anything that breaks
-   `pkg/dibs` while dibs is v0.
+   `pkg/dibs` while dibs is v0. The `version` check also runs `make api` (gorelease), which
+   compares the module's exported API with the latest tag and fails on an invalid version.
+   While the latest tag is v0 it only lists API changes; from v1, adding to the API needs a
+   minor bump and breaking it is rejected (that needs a new `/v2` module path).
 3. Write the PR description as release notes: it becomes the GitHub release's notes when the
    PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
    with a line saying whether the command line or the public Go SDK changed.
