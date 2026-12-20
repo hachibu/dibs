@@ -103,16 +103,40 @@ over. To make sure only one caller wins that takeover, it says "replace the file
 the exact version I just read," and S3 refuses everyone but the first.
 
 ```mermaid
-flowchart TD
-    A["Try to create the lock file<br/>(only if it doesn't exist)"] -->|"S3 says yes"| H(["You hold the lock"])
-    A -->|"S3 says no: already there"| B["Read the file:<br/>who holds it, and until when?"]
-    B -->|"someone released it meanwhile"| A
-    B -->|"lease still valid"| W{"Waiting?"}
-    W -->|"no"| X(["Give up: held by someone else"])
-    W -->|"yes: wait 2s"| A
-    B -->|"lease expired"| C["Replace the file<br/>(only if it is still the version you read)"]
-    C -->|"S3 says yes"| H
-    C -->|"S3 says no: someone was faster"| A
+sequenceDiagram
+    participant A as Agent A
+    participant B as Agent B
+    participant S3
+    A->>S3: create the lock file (only if it doesn't exist)
+    S3-->>A: yes, you hold it
+    B->>S3: create the lock file (only if it doesn't exist)
+    S3-->>B: no, it's already there
+    B->>S3: read the file
+    S3-->>B: held by A, until 12:00:30
+    Note over B: lease still valid, wait and retry
+    A->>S3: delete the file (only if it is still my version)
+    S3-->>A: released
+    B->>S3: create the lock file (only if it doesn't exist)
+    S3-->>B: yes, you hold it
+```
+
+If the holder never comes back, its lease runs out and the next caller takes over:
+
+```mermaid
+sequenceDiagram
+    participant A as Agent A (crashed)
+    participant B as Agent B
+    participant C as Agent C
+    participant S3
+    Note over A: took the lock, then vanished
+    B->>S3: read the file
+    S3-->>B: held by A, lease expired
+    C->>S3: read the file
+    S3-->>C: held by A, lease expired
+    B->>S3: replace the file (only if it is still the version I read)
+    S3-->>B: yes, you hold it
+    C->>S3: replace the file (only if it is still the version I read)
+    S3-->>C: no, someone was faster
 ```
 
 Under the hood these are S3's conditional writes: `If-None-Match: *` to create the lock, and
@@ -128,14 +152,26 @@ and takes the first slot it wins. If every slot is held, it's full: the caller g
 the soonest lease runs out (or the next poll) and tries again.
 
 ```mermaid
-flowchart TD
-    A["Pick a random starting slot"] --> B["Try to take slot i<br/>(the mutex steps above)"]
-    B -->|"won"| H(["You hold slot i"])
-    B -->|"held by someone else"| N{"More slots<br/>to try?"}
-    N -->|"yes: next slot"| B
-    N -->|"no: all N are held"| W{"Waiting?"}
-    W -->|"no"| X(["Give up: full"])
-    W -->|"yes: until the soonest lease ends"| A
+sequenceDiagram
+    participant A as Agent A
+    participant B as Agent B
+    participant C as Agent C
+    participant S3
+    Note over S3: a semaphore with 2 slots: slot-0 and slot-1
+    A->>S3: try slot-1
+    S3-->>A: yes, you hold slot-1
+    B->>S3: try slot-1
+    S3-->>B: no, held
+    B->>S3: try slot-0
+    S3-->>B: yes, you hold slot-0
+    C->>S3: try slot-0
+    S3-->>C: no, held
+    C->>S3: try slot-1
+    S3-->>C: no, held
+    Note over C: all slots held, wait for the soonest lease to end
+    A->>S3: release slot-1
+    C->>S3: try slot-1
+    S3-->>C: yes, you hold slot-1
 ```
 
 There is no shared counter to keep in step. Each slot is decided by its own conditional write, so
