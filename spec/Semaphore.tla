@@ -81,7 +81,7 @@ Expired(l, t) == t - l.acq > TTL
 \* a holder that gives up that many ticks early (the code does not).
 BeliefOver(c) == LocalNow(c) - last[c] >= TTL - Margin
 
-States == {"idle", "create", "acqget", "take",
+States == {"idle", "create", "acqget", "acqgetlost", "take", "takeget",
            "held", "renget", "renput", "relget", "reldel", "dead"}
 
 TypeOK ==
@@ -206,6 +206,7 @@ BeginAcquire(c) ==
 \* PUT If-None-Match: * (create-only) on slot[c]. If it lands but the reply
 \* is lost (a reset connection, a 500), the AWS SDK's retryer sends it again,
 \* and the retry gets PreconditionFailed: the object is there now, c's own.
+\* Store.TryAcquire knows its PUT was sent twice ("acqgetlost").
 Create(c) ==
     /\ pc[c] = "create"
     /\ IF ~store[slot[c]].exists
@@ -215,28 +216,43 @@ Create(c) ==
             \/ /\ lostLeft > 0
                /\ Put(c, c, lk[c], c)
                /\ lostLeft' = lostLeft - 1
-               /\ Goto(c, "acqget")
+               /\ Goto(c, "acqgetlost")
                /\ UNCHANGED <<slot, togo, lk, last, held, tries>>
        ELSE /\ Goto(c, "acqget")
             /\ UNCHANGED <<store, slot, togo, lk, fresh, last, held, tries, lostLeft>>
     /\ UNCHANGED <<now, skew, paused, pauseLeft>>
 
-\* PreconditionFailed, so GET the slot and check cur.ExpiredAt(s.Now()).
-\* Gone already: ErrRace. Live (whoever's it is, c's own included): a
-\* HeldError. Either way the pass moves on to the next slot.
+\* The object in slot[c] is exactly the lock c is trying to write (sameLock
+\* in lock.go: same owner and acquired_at, and the TTL every client shares).
+\* The code asks only when its PUT was retried, i.e. after a lost reply.
+Mine(c) ==
+    /\ store[slot[c]].exists
+    /\ store[slot[c]].owner = c
+    /\ store[slot[c]].acq = lk[c]
+
+\* PreconditionFailed, so GET the slot. If the create was retried (a lost
+\* reply) and the object is exactly c's own lock: a win. Otherwise check
+\* cur.ExpiredAt(s.Now()). Gone already: ErrRace. Live: a HeldError. Either
+\* way the pass moves on to the next slot.
 AcqGet(c) ==
-    /\ pc[c] = "acqget"
-    /\ IF store[slot[c]].exists /\ Expired(store[slot[c]], LocalNow(c))
-       THEN /\ Read(c)
-            /\ Goto(c, "take")
-            /\ UNCHANGED <<slot, togo, lk, tries>>
-       ELSE /\ NextSlot(c)
-            /\ Unread(c)
-    /\ UNCHANGED <<now, skew, store, last, held, paused, pauseLeft, lostLeft>>
+    /\ pc[c] \in {"acqget", "acqgetlost"}
+    /\ CASE pc[c] = "acqgetlost" /\ Mine(c) ->
+              /\ Won(c)
+              /\ Unread(c)
+         [] store[slot[c]].exists /\ Expired(store[slot[c]], LocalNow(c)) ->
+              /\ Read(c)
+              /\ Goto(c, "take")
+              /\ UNCHANGED <<slot, togo, lk, tries, last, held>>
+         [] OTHER ->
+              /\ NextSlot(c)
+              /\ Unread(c)
+              /\ UNCHANGED <<last, held>>
+    /\ UNCHANGED <<now, skew, store, paused, pauseLeft, lostLeft>>
 
 \* Takeover: PUT If-Match on the stale ETag, with the pass's lock (acquired_at
 \* lk[c]). Mismatch or NoSuchKey: ErrRace, and the pass moves on. A lost
-\* reply is retried by the AWS SDK and gets PreconditionFailed (ErrRace).
+\* reply is retried by the AWS SDK and gets PreconditionFailed (the ETag is
+\* now that of c's own write); the PUT was retried, so TakeGet looks again.
 Take(c) ==
     /\ pc[c] = "take"
     /\ IF store[slot[c]].exists /\ fresh[c]
@@ -246,12 +262,24 @@ Take(c) ==
             \/ /\ lostLeft > 0
                /\ Put(c, c, lk[c], c)
                /\ lostLeft' = lostLeft - 1
-               /\ NextSlot(c)
-               /\ UNCHANGED <<last, held>>
+               /\ Goto(c, "takeget")
+               /\ UNCHANGED <<slot, togo, lk, last, held, tries>>
        ELSE /\ NextSlot(c)
             /\ Unread(c)
             /\ UNCHANGED <<store, last, held, lostLeft>>
     /\ UNCHANGED <<now, skew, paused, pauseLeft>>
+
+\* The takeover was retried and failed, so GET the slot. Exactly c's own lock (the takeover
+\* landed and only the reply was lost): a win. Anything else: ErrRace, and
+\* the pass moves on.
+TakeGet(c) ==
+    /\ pc[c] = "takeget"
+    /\ IF Mine(c)
+       THEN Won(c)
+       ELSE /\ NextSlot(c)
+            /\ UNCHANGED <<last, held>>
+    /\ Unread(c)
+    /\ UNCHANGED <<now, skew, store, paused, pauseLeft, lostLeft>>
 
 ----------------------------------------------------------------------------
 (* Renew. The SDK lease renews the slot it won (Lease.st is that slot's   *)
@@ -387,7 +415,7 @@ Tick ==
 \* One step of the protocol by a running client.
 Work(c) ==
     /\ ~paused[c]
-    /\ \/ BeginAcquire(c) \/ Create(c) \/ AcqGet(c) \/ Take(c)
+    /\ \/ BeginAcquire(c) \/ Create(c) \/ AcqGet(c) \/ Take(c) \/ TakeGet(c)
        \/ BeginRenew(c) \/ RenGet(c) \/ RenPut(c)
        \/ BeginRelease(c) \/ RelGet(c) \/ RelDel(c)
 
@@ -411,8 +439,8 @@ FairSpec == Spec /\ WF_vars(Tick) /\ \A c \in Clients : WF_vars(Work(c))
 (* Properties. The write properties are action properties: they look at   *)
 (* every step that changes a slot's object and at the client that took it *)
 (* (the only one whose pc changes); it writes to slot[c]. Every write     *)
-(* changes the object, except a lost-reply takeover rewriting the very    *)
-(* lock it wrote itself earlier in the pass, which changes nothing.       *)
+(* changes the object: a client that finds its own lock in a slot (a lost *)
+(* reply) takes it as won and never writes it again.                       *)
 
 Writer(c) == store' # store /\ pc'[c] # pc[c]
 

@@ -346,6 +346,9 @@ read alike.
   is lost, so the AWS SDK's default retryer sends it again (a reset connection, a timeout, a 500).
   The retried create gets `PreconditionFailed` (the object is there now: the client's own), and
   the retried takeover gets `PreconditionFailed` too (the ETag changed: the client's own write).
+  `Store.TryAcquire` counts the attempts of its `PUT`; when it was sent more than once, it reads
+  the slot and takes a lock that is exactly the one it wrote (same owner, `acquired_at` and TTL)
+  as won (states `acqgetlost` and `takeget`).
 - **Disagreeing on N** (`Wide`): clients in `Wide` use N + 1 slots.
 - **Crashes** can be turned off (`Crashes = FALSE`) for the liveness checks.
 
@@ -376,7 +379,7 @@ most 1 tick. TLC v1.8.0 on 10 cores; times are from a laptop.
 | `SemaphoreLive` | `Progress` (liveness, no crashes) | holds | 33,084 | 2 s |
 | `SemaphoreCaveat` | `BeliefAtMostN` with a freeze of 1 tick, no skew | **fails** (expected) | | 2 s |
 | `SemaphoreSkew` | `BeliefAtMostN` with skew 1, no freeze | **fails** (expected) | | 1 s |
-| `SemaphoreLostReply` | `NoDoubleSlot` when one acquire reply is lost | **fails** (expected) | | 1 s |
+| `SemaphoreLostReply` | `TypeOK`, `AtMostN`, `NoDoubleSlot`, `BeliefAtMostN`, `S3Safety`, `NoStaleDelete` with one lost acquire reply, no freezes, no skew | holds | 32,598 | 1 s |
 | `SemaphoreWide` | `AtMostN` when one client uses N + 1 slots | **fails** (expected) | | <1 s |
 | `SemaphoreStarve` | `NoStarvation` (liveness, 2 clients) | **fails** (expected) | | 1 s |
 | `SemaphoreSanity` | `NoTakeover` (sanity check) | **fails** (expected) | | 1 s |
@@ -403,14 +406,15 @@ crashes, skew and freezes, but the property is only as strong as the assumption 
 every caller uses the same N. `SemaphoreWide` shows the failure the code's comment warns about:
 a client that uses N + 1 slots finds `slot-2` free and is the third live holder.
 
-### NoDoubleSlot (holds, except with lost replies)
+### NoDoubleSlot (holds; failed with lost replies before the fix)
 
 A running client never has locks in two slots. A pass stops at its first win, the SDK lease
 renews and releases exactly the slot it won, and a client releases (or loses to a takeover) the
-slot it had before it starts another pass. So it holds in every config without lost replies.
+slot it had before it starts another pass. It holds in every config, `SemaphoreLostReply`
+included.
 
-It **fails** when an acquire reply is lost (`SemaphoreLostReply`, no skew, no freezes). Shortest
-counterexample:
+It **failed** when an acquire reply was lost (`SemaphoreLostReply`, no skew, no freezes), until
+the fix described below. Shortest counterexample against the code before the fix:
 
 1. Client A's pass starts at slot 1 and its create `PUT` lands, but the reply is lost
    (`lock.go:128`). The AWS SDK's retryer sends the `PUT` again; it gets `PreconditionFailed`,
@@ -425,6 +429,17 @@ name, unrenewed, until its lease runs out: one slot fewer for everyone, for up t
 good if the lock has no TTL, as with `dibs acquire --slots N` without `--ttl`). A takeover whose
 reply is lost does the same: the retry gets `PreconditionFailed`, which is `ErrRace`, and the
 pass moves on.
+
+**Fixed** (`SemaphoreLostReply` now holds, and `check.sh` expects it to): `Store.TryAcquire`
+counts the attempts of each `PUT`. When a create or takeover `PUT` that was sent more than once
+fails, it reads the slot, and if the object there is exactly the lock it wrote (same owner, same
+`acquired_at` to the nanosecond, same TTL) it takes the slot as won (for a takeover, returning
+the expired lock it replaced). A `PUT` sent only once that fails never landed, so an identical lock
+then is someone else's (a client sharing the owner name, with the same `acquired_at`) and is
+still reported as held. Regression tests: `internal/lock/lost_reply_test.go` and
+`pkg/dibs/lost_reply_test.go`, which lose the reply in an HTTP transport in front of the fake S3
+so the SDK's own retryer sends the `PUT` again. Without the `Mine` check in `AcqGet` and
+`TakeGet`, TLC still finds the counterexample above.
 
 ### BeliefAtMostN (fails: the Caveat)
 
@@ -477,14 +492,14 @@ nothing ever happens.
 
 ## Things in the code this surfaced
 
-- **A lost acquire reply leaves an orphan slot** (`NoDoubleSlot`, above). The caller ends up with
-  two slots and renews one. `FullError.Holders` and the SDK's `HeldError.Owners` can then name
-  the caller itself. The CLI's `release --slots` and `renew --slots` find the slot by owner name
-  (`Semaphore.Find`, the lowest-numbered match), so they can release or renew the orphan rather
-  than the slot `acquire` reported. The mutex has the same step: the retried create reads the
-  caller's own lock and reports it held by the caller, which then waits for its own lease to run
-  out (for ever with no TTL). A fix: in `Store.TryAcquire`, treat a `GET` that returns exactly the
-  lock it tried to write (same owner and `acquired_at`) as a win.
+- **A lost acquire reply left an orphan slot** (`NoDoubleSlot`, above). **Fixed in v0.3.34.**
+  Before the fix the caller ended up with two slots and renewed one. `FullError.Holders` and the
+  SDK's `HeldError.Owners` could then name the caller itself. The CLI's `release --slots` and
+  `renew --slots` find the slot by owner name (`Semaphore.Find`, the lowest-numbered match), so
+  they could release or renew the orphan rather than the slot `acquire` reported. The mutex had
+  the same step: the retried create read the caller's own lock and reported it held by the
+  caller, which then waited for its own lease to run out (for ever with no TTL). The fix is in
+  `Store.TryAcquire`, so it covers both (see `NoDoubleSlot` above).
 - **No fairness** (`NoStarvation`, above). `ErrRace` sends the caller straight into another pass
   with no jitter, and a pass that loses every slot to the same client is reported as `ErrRace` or
   as "all N slots are held" even when at most one slot was held at any one time.

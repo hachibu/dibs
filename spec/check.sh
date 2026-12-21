@@ -27,7 +27,7 @@ checks=(
   "SemaphoreLive|pass"
   "SemaphoreCaveat|Invariant BeliefAtMostN is violated"
   "SemaphoreSkew|Invariant BeliefAtMostN is violated"
-  "SemaphoreLostReply|Invariant NoDoubleSlot is violated"
+  "SemaphoreLostReply|pass"
   "SemaphoreWide|Invariant AtMostN is violated"
   "SemaphoreStarve|Temporal property NoStarvation was violated"
   "SemaphoreSanity|Action property NoTakeover is violated"

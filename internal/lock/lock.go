@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
+	"github.com/aws/smithy-go/middleware"
 )
 
 // Lock is the JSON document stored in the S3 object.
@@ -124,8 +125,13 @@ func (s Store) Get(ctx context.Context) (*Lock, string, error) {
 
 // TryAcquire makes one attempt. On success it returns nil, or the expired lock
 // that was taken over. It returns *HeldError if a live lock exists.
+//
+// A conditional PUT can land and still fail: if its reply is lost, the SDK's
+// retryer sends it again, and the retry gets PreconditionFailed because the
+// object is now l itself. So a PUT that was retried and failed is a win when
+// the object there is exactly l (see sameLock).
 func (s Store) TryAcquire(ctx context.Context, l Lock) (*Lock, error) {
-	err := s.put(ctx, l, aws.String("*"), nil) // create-only
+	retried, err := s.tryPut(ctx, l, aws.String("*"), nil) // create-only
 	if err == nil {
 		return nil, nil //nolint:nilnil // nil, nil means acquired, with no expired lock taken over
 	}
@@ -143,20 +149,47 @@ func (s Store) TryAcquire(ctx context.Context, l Lock) (*Lock, error) {
 		return nil, err
 	}
 
+	if retried && sameLock(*cur, l) {
+		return nil, nil //nolint:nilnil // our create landed; only its reply was lost
+	}
+
 	if !cur.ExpiredAt(s.Now()) {
 		return nil, &HeldError{*cur}
 	}
 	// Stale lease: compare-and-swap so exactly one contender wins the takeover.
-	err = s.put(ctx, l, nil, aws.String(etag))
+	retried, err = s.tryPut(ctx, l, nil, aws.String(etag))
 	if err == nil {
 		return cur, nil
 	}
 
-	if IsCode(err, "PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey") {
+	if !IsCode(err, "PreconditionFailed", "ConditionalRequestConflict", "NoSuchKey") {
+		return nil, err
+	}
+
+	if !retried {
 		return nil, ErrRace
 	}
 
-	return nil, err
+	now, _, err := s.Get(ctx)
+	if err == nil && sameLock(*now, l) {
+		return cur, nil // our takeover landed; only its reply was lost
+	}
+
+	if err != nil && !errors.Is(err, ErrNotHeld) {
+		return nil, err
+	}
+
+	return nil, ErrRace
+}
+
+// sameLock reports whether a is exactly the lock b: same owner, same
+// acquired_at (to the nanosecond) and same TTL. TryAcquire asks only after its
+// own PUT was sent more than once, to tell its own write from anyone else's.
+// Another acquire can only write the same lock if it shares the owner name,
+// and clients that share a name are already one holder to dibs (renew and
+// release check only the name).
+func sameLock(a, b Lock) bool {
+	return a.Owner == b.Owner && a.TTLSeconds == b.TTLSeconds && a.AcquiredAt.Equal(b.AcquiredAt)
 }
 
 // ErrNotLock means an object exists but is not a dibs lock.
@@ -321,10 +354,20 @@ type Entry struct {
 func (s Store) At(key string) Store { s.key = key; return s }
 
 func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) error {
+	_, err := s.tryPut(ctx, l, ifNoneMatch, ifMatch)
+	return err
+}
+
+// tryPut is put, and also reports whether the SDK sent the request more than
+// once (a retry after a lost reply, a timeout or a 5xx), in which case an
+// earlier attempt may have landed.
+func (s Store) tryPut(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) (bool, error) {
 	body, err := json.Marshal(l)
 	if err != nil {
-		return err
+		return false, err
 	}
+
+	var n attempts
 
 	_, err = s.c.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      &s.bucket,
@@ -333,9 +376,28 @@ func (s Store) put(ctx context.Context, l Lock, ifNoneMatch, ifMatch *string) er
 		ContentType: aws.String("application/json"),
 		IfNoneMatch: ifNoneMatch,
 		IfMatch:     ifMatch,
+	}, func(o *s3.Options) {
+		o.APIOptions = append(o.APIOptions, func(st *middleware.Stack) error {
+			return st.Finalize.Add(&n, middleware.After) // after Retry: once per attempt
+		})
 	})
 
-	return err
+	return n > 1, err
+}
+
+// attempts counts the times one call is sent, retries included.
+type attempts int
+
+func (*attempts) ID() string { return "dibsAttempts" }
+
+func (n *attempts) HandleFinalize(
+	ctx context.Context,
+	in middleware.FinalizeInput,
+	next middleware.FinalizeHandler,
+) (middleware.FinalizeOutput, middleware.Metadata, error) {
+	*n++
+
+	return next.HandleFinalize(ctx, in)
 }
 
 // get reads the lock. In strict mode an object that is not lock JSON yields
