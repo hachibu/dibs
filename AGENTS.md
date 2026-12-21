@@ -51,8 +51,9 @@ skip it with `--no-verify`; fix what it reports.
 3. Write the PR description as release notes: it becomes the GitHub release's notes when the
    PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
    with a line saying whether the command line or the public Go SDK changed.
-4. The PR needs the required checks (`test`, `lint`, `version`) to pass, and
-   must be up to date with `main`. `tla` runs too; treat a failure there as real.
+4. The PR needs the required checks (`test`, `lint`, `version`, `tla`) to pass, and
+   must be up to date with `main`. `tla` takes 6-8 minutes: run `make tla` locally first
+   when you change `spec/` or the protocol in `internal/lock`.
 5. On merge, CI runs `make test`, tags `VERSION`, publishes the GitHub release, and checks that
    `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that version.
 
