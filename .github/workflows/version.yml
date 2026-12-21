@@ -2,6 +2,8 @@ name: version
 
 on:
   pull_request:
+    # labeled/unlabeled: a release:minor or release:major label changes the version checked.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -10,26 +12,24 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# The release workflow picks each release's version when the PR merges: the latest tag
+# with its patch raised, or its minor or major with a release:minor or release:major label.
+# This checks that version is a valid one for the PR's API changes (gorelease).
 jobs:
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Dependabot PR needs no version bump
-        if: github.event.pull_request.user.login == 'dependabot[bot]'
-        run: |
-          echo "::notice::Dependabot PR: no version bump needed; this update ships with the next release"
       - uses: actions/checkout@v7
-        if: github.event.pull_request.user.login != 'dependabot[bot]'
         with:
           fetch-depth: 0
-      - name: VERSION is bumped
-        if: github.event.pull_request.user.login != 'dependabot[bot]'
-        run: .github/scripts/check-version-bump.sh "origin/${{ github.base_ref }}"
       - uses: actions/setup-go@v7
-        if: github.event.pull_request.user.login != 'dependabot[bot]'
         with:
           go-version-file: go.mod
-      - name: VERSION matches the API changes (gorelease)
-        if: github.event.pull_request.user.login != 'dependabot[bot]'
-        run: make api
+      - name: The release's version matches the API changes (gorelease)
+        env:
+          BUMP: >-
+            ${{ contains(github.event.pull_request.labels.*.name, 'release:major') && 'major'
+            || contains(github.event.pull_request.labels.*.name, 'release:minor') && 'minor'
+            || 'patch' }}
+        run: make api BUMP="$BUMP"

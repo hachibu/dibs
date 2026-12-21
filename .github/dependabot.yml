@@ -1,6 +1,5 @@
 # Weekly dependency updates, one grouped PR per ecosystem.
-# Dependabot PRs skip the VERSION bump check (see workflows/version.yml);
-# a merged update ships with the next release.
+# A merged update is released as a patch, like any other PR (see workflows/release.yml).
 version: 2
 updates:
   - package-ecosystem: gomod

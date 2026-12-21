@@ -34,29 +34,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(tr -d '[:space:]' < VERSION)
-          if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=VERSION::VERSION must hold a version like v1.2.3, found '${version}'"
-            exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/${version}" >/dev/null; then
-            echo "::warning::${version} is already tagged; nothing to release. Bump VERSION to release this commit."
+          if grep -qE '^v[0-9]' <<<"$(git tag --points-at "$GITHUB_SHA")"; then
+            echo "::notice::${GITHUB_SHA} is already released; nothing to do"
             exit 0
           fi
 
-          # Release notes: the merged PR's description, minus the Claude Code footer.
-          body=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
-                   --jq '[.[] | select(.merged_at != null)][0].body // ""' \
-                 | grep -v 'Generated with \[Claude Code\]' || true)
+          # The PRs merged since the last release: normally just this one, more if an
+          # earlier run failed or was superseded while queued. Their labels pick the bump
+          # (release:minor / release:major, else patch) and their descriptions the notes.
+          last=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          prs=$(mktemp)
+          for sha in $(git rev-list --reverse "${last:+${last}..}${GITHUB_SHA}"); do
+            gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" \
+              --jq '[.[] | select(.merged_at != null)][0] // empty
+                    | {number, title, body, labels: [.labels[] | {name}]} | tojson' >> "$prs"
+          done
           notes=$(mktemp)
-          printf '%s\n' "$body" > "$notes"
+          bump=$(.github/scripts/release-plan.py "$notes" < "$prs")
+          version=$(.github/scripts/next-version.sh "$bump")
+          echo "Releasing ${version} (${bump} bump since ${last:-no tag}, $(wc -l < "$prs") PR(s))"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$version" -m "$version" "$GITHUB_SHA"
           git push origin "refs/tags/${version}"
 
-          if [[ -n ${body//[[:space:]]/} ]]; then
+          if [[ -s $notes ]]; then
             gh release create "$version" --verify-tag --title "$version" --notes-file "$notes"
           else
             gh release create "$version" --verify-tag --title "$version" --generate-notes
