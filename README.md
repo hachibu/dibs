@@ -157,10 +157,6 @@ sequenceDiagram
     S3-->>C: no, someone was faster
 ```
 
-Under the hood these are S3's conditional writes: `If-None-Match: *` to create the lock, and
-`If-Match` on the file's ETag (its version) to take over or delete it. Releasing also uses `If-Match`,
-so a holder that stalled past its lease can't delete the lock of whoever took over.
-
 ### Semaphore
 
 A semaphore that lets in up to N holders is just N mutexes. Each slot is an ordinary lock file at
@@ -201,31 +197,22 @@ slots, not thousands.
 ### Checked with TLA+
 
 The protocol is also written as [TLA+](https://lamport.azurewebsites.net/tla/tla.html)
-specifications in [`spec/`](spec/), one for the mutex and one for the semaphore. On every pull
-request, the TLC model checker tries every interleaving of clients racing for a lock, with clocks
-that disagree, clients that freeze mid-request and clients that crash while holding it: about 6.6
-million states for the mutex alone. It checks that:
+specifications in [`spec/`](spec/), one for the mutex and one for the semaphore, and the TLC model
+checker tries every interleaving of clients racing for a lock on every pull request: clocks that
+disagree, clients that freeze mid-request, clients that crash while holding it. Runs of the spec
+are also replayed against the real code.
 
-- no conditional write is ever lost: S3 only accepts a change based on the version you read;
-- a late renew or release never touches a lock someone else now holds;
-- two clients can both believe they hold the lock only in the cases the Caveat below describes.
-
-It earned its keep on day one. It found three bugs that the race detector, property tests, fuzzing
-and the contract test had all missed, each needing a timing no one would write a test for:
+It earned its keep on day one. It found bugs that the race detector, property tests, fuzzing and
+the contract test had all missed, each needing a timing no one would write a test for:
 
 - the same person on two machines shared one owner name, so one machine could renew or release a
   lock the other had just taken over;
 - the Go SDK trusted its lease for one request's latency after other clients could take it over;
-- `dibs run` kept running its command after losing the lock.
+- `dibs run` kept running its command after losing the lock;
+- a lost reply to a semaphore slot's write made the client take a second slot.
 
-Each is fixed, with a regression test, in v0.3.22 to v0.3.28. The semaphore spec found a fourth:
-if the reply to a slot's write is lost and the SDK retries it, the client didn't recognize its
-own lock and took a second slot. Fixed in v0.3.36.
-
-The spec also checks the code directly: TLC generates random runs of the protocol, and a Go test
-replays each one, request by request, against the real lock code on a fake S3, failing at the
-first step where they disagree. [`spec/README.md`](spec/README.md) walks through what is modelled
-and every counterexample in plain words.
+All are fixed, each with a regression test. [`spec/README.md`](spec/README.md) walks through what
+is modelled and every counterexample in plain words.
 
 ### Caveat
 
@@ -236,17 +223,7 @@ ends, and dibs keeps none. `dibs run` stops COMMAND at the lease's deadline if n
 through, but until COMMAND exits (it gets a 10s grace) both may run. For anything critical, also
 have the protected resource reject stale callers.
 
-## Development
+## Contributing
 
-```sh
-make test                      # all offline tests: race detector, property tests, fuzz seeds, contract test on the fake S3
-make check                     # lint plus make test; run before pushing
-make fuzz FUZZTIME=1m          # fuzz every target (default 30s each)
-make test BUCKET=my-bucket     # also run the contract test against a real bucket
-make integration BUCKET=my-bucket  # only the real-bucket contract test
-pre-commit install             # run make test and the linters before each commit
-```
-
-The real-bucket run needs AWS credentials. It creates and removes objects under a unique prefix
-`dibs-contract-test/` in the bucket.
-CI runs it nightly and on pushes to `main` once AWS is set up; see [docs/ci-aws-setup.md](docs/ci-aws-setup.md).
+Hacking on dibs, or pointing a coding agent at it? [AGENTS.md](AGENTS.md) has the layout, the
+checks, how releases work and the code style.
