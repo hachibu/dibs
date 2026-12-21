@@ -13,12 +13,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # TLC's results depend only on spec/ and the scripts that run it; the replay also on the
+  # lock code and the fakes it runs against. A PR that touches none of these skips the shards
+  # (the required `tla` job still reports, as passed). Pushes to main always run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tla: ${{ steps.diff.outputs.tla }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z $BASE ]]; then
+            echo "Not a pull request: checking everything"
+            echo "tla=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...HEAD")
+          printf '%s\n' "$files"
+          pattern='^(spec/|internal/(lock|s3test|clocktest)/|go\.(mod|sum)$|Makefile$|\.github/workflows/tla\.yml$)'
+          if grep -qE "$pattern" <<<"$files"; then
+            echo "tla=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No spec, lock or TLA+ tooling changes: skipping TLC"
+            echo "tla=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # TLC on the specs' check configs (spec/check.sh), split into shards that run in parallel.
   # A job takes as long as its slowest config, so the two big semaphore configs get their own
   # shards. Each shard downloads the pinned tla2tools.jar and verifies its SHA-256; each config
   # must pass or fail as expected. Rebalance shards freely: only the `tla` job is required.
   check:
     name: tla (${{ matrix.shard }})
+    needs: changes
+    if: needs.changes.outputs.tla == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -55,15 +89,17 @@ jobs:
       - if: matrix.replay
         run: make spec-replay SPEC_TRACES_NUM=500
 
-  # The one required check: passes only if every shard passed.
+  # The one required check: passes if every shard passed, or if they were skipped because
+  # nothing they check changed.
   tla:
-    needs: check
+    needs: [changes, check]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
+          CHANGES: ${{ needs.changes.result }}
           RESULT: ${{ needs.check.result }}
         run: |
-          echo "shards: ${RESULT}"
-          [[ $RESULT == success ]]
+          echo "changes: ${CHANGES}, shards: ${RESULT}"
+          [[ $CHANGES == success && ($RESULT == success || $RESULT == skipped) ]]
