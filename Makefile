@@ -77,13 +77,15 @@ api: ## gorelease: the next release (BUMP=patch|minor|major, default patch) must
 	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
 
-tla: tla-mutex tla-semaphore ## Model-check the mutex and semaphore specs (spec/) with TLC; needs Java 11+
+# TLA_ONLY and TLA_SKIP (environment variables, so a regex's $ survives make): see spec/check.sh.
+tla: $(TLA_JAR) ## Model-check the specs (spec/) with TLC; needs Java 11+
+	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" "$${TLA_ONLY:-}" "$${TLA_SKIP:-}"
 
-tla-mutex: $(TLA_JAR) ## Model-check only the mutex spec (spec/Mutex*.cfg)
-	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" Mutex
+tla-mutex: ## Model-check only the mutex spec (spec/Mutex*.cfg)
+	@TLA_ONLY=Mutex TLA_SKIP= $(MAKE) --no-print-directory tla
 
-tla-semaphore: $(TLA_JAR) ## Model-check only the semaphore spec (spec/Semaphore*.cfg)
-	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" Semaphore
+tla-semaphore: ## Model-check only the semaphore spec (spec/Semaphore*.cfg)
+	@TLA_ONLY=Semaphore TLA_SKIP= $(MAKE) --no-print-directory tla
 
 spec-traces: $(TLA_JAR) ## Regenerate the spec behaviours TestSpecTraces replays (needs Java 11+)
 	spec/traces.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" "$(CURDIR)/$(SPEC_TRACES)" \

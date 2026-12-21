@@ -13,12 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The mutex and semaphore specs are checked in parallel. Each job downloads the pinned
-  # tla2tools.jar, verifies its SHA-256, then runs TLC on that spec's configs in
-  # spec/check.sh; each must pass or fail as expected.
-  tla-mutex:
+  # TLC on the specs' check configs (spec/check.sh), split into shards that run in parallel.
+  # A job takes as long as its slowest config, so the two big semaphore configs get their own
+  # shards. Each shard downloads the pinned tla2tools.jar and verifies its SHA-256; each config
+  # must pass or fail as expected. Rebalance shards freely: only the `tla` job is required.
+  check:
+    name: tla (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: mutex
+            only: ^Mutex
+            replay: true
+          - shard: semaphore
+            only: ^Semaphore$
+          - shard: semaphore-margin
+            only: ^SemaphoreMargin$
+          - shard: semaphore-rest
+            only: ^Semaphore
+            skip: ^Semaphore(Margin)?$
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -26,21 +42,28 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: actions/setup-go@v7
+        if: matrix.replay
         with:
           go-version-file: go.mod
-      - run: make tla-mutex
+      - env:
+          TLA_ONLY: ${{ matrix.only }}
+          TLA_SKIP: ${{ matrix.skip }}
+        run: make tla
       # TLC writes a fresh random batch of behaviours of the mutex spec (a new seed each
       # run, printed first), and TestSpecTraces replays them against internal/lock. make
       # test replays the committed ones; this explores beyond them. SEED=<n> repeats a run.
-      - run: make spec-replay SPEC_TRACES_NUM=500
+      - if: matrix.replay
+        run: make spec-replay SPEC_TRACES_NUM=500
 
-  tla-semaphore:
+  # The one required check: passes only if every shard passed.
+  tla:
+    needs: check
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-      - run: make tla-semaphore
+      - env:
+          RESULT: ${{ needs.check.result }}
+        run: |
+          echo "shards: ${RESULT}"
+          [[ $RESULT == success ]]
