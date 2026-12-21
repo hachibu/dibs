@@ -18,7 +18,7 @@ SPEC_TRACES := internal/lock/testdata/spectraces
 SPEC_TRACES_NUM ?= 100
 SEED ?= $(shell date +%s)
 
-.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln api tla spec-traces \
+.PHONY: help test unit integration fuzz fuzz-one lint nilaway actionlint vuln api tla tla-mutex tla-semaphore spec-traces \
 	spec-replay check
 
 help: ## List the targets
@@ -81,8 +81,13 @@ api: ## gorelease: VERSION must be a valid bump for the API changes since the la
 	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
 
-tla: $(TLA_JAR) ## Model-check the mutex and semaphore specs (spec/) with TLC; needs Java 11+, not part of lint
-	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states"
+tla: tla-mutex tla-semaphore ## Model-check the mutex and semaphore specs (spec/) with TLC; needs Java 11+
+
+tla-mutex: $(TLA_JAR) ## Model-check only the mutex spec (spec/Mutex*.cfg)
+	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" Mutex
+
+tla-semaphore: $(TLA_JAR) ## Model-check only the semaphore spec (spec/Semaphore*.cfg)
+	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" Semaphore
 
 spec-traces: $(TLA_JAR) ## Regenerate the spec behaviours TestSpecTraces replays (needs Java 11+)
 	spec/traces.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states" "$(CURDIR)/$(SPEC_TRACES)" \
