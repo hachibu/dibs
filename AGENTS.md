@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Notes for coding agents working on dibs. The README covers what dibs is and how to use it;
-this file covers how to change it.
+this file covers how it is built and how to change it.
 
 ## Layout
 
@@ -17,6 +17,21 @@ this file covers how to change it.
 - `pkg/dibs`: the public Go SDK (Mutex, Semaphore, Lease). Changing its exported API is a
   breaking change for importers.
 - `demo/`: the README's demo GIFs (VHS `.tape` files) and the crawler example program.
+
+## How the lock works
+
+A lock is one S3 object holding JSON: owner, `acquired_at` and a TTL. It uses S3's conditional
+writes: `If-None-Match: *` creates it (exactly one contender wins), and `If-Match` on the
+object's ETag (its version) takes over an expired lock, renews it or deletes it. Release also
+uses `If-Match`, so a holder that stalled past its lease can't delete the lock of whoever took
+over. A semaphore of N slots is N such objects at `KEY/slot-0` ... `KEY/slot-(N-1)`; an acquire
+is one pass over them from a random start.
+
+Expiry is judged by each client's own clock (`acquired_at + TTL`), which is why the spec in
+`spec/` bounds clock skew plus the longest freeze by a margin. The SDK lease
+(`pkg/dibs/lease.go`) and `dibs run` renew every TTL/3 and treat the lock as lost at its
+deadline, even with a renewal in flight. `dibs run` then sends SIGTERM, SIGKILL 10s later, and
+exits 75 without releasing.
 
 ## Checks
 
@@ -36,6 +51,11 @@ this file covers how to change it.
 
 Pre-commit runs golangci-lint, nilaway, `make test`, `go mod tidy -diff` and actionlint. Never
 skip it with `--no-verify`; fix what it reports.
+
+Set up with `pre-commit install`. `make test BUCKET=my-bucket` also runs the contract test
+against a real bucket; it needs AWS credentials and creates and removes objects under a unique
+`dibs-contract-test/` prefix. CI runs it nightly and on pushes to `main` once AWS is set up;
+see `docs/ci-aws-setup.md`.
 
 ## Making a change
 
