@@ -493,7 +493,7 @@ nothing ever happens.
 
 ## Things in the code this surfaced
 
-- **A lost acquire reply left an orphan slot** (`NoDoubleSlot`, above). **Fixed in v0.3.34.**
+- **A lost acquire reply left an orphan slot** (`NoDoubleSlot`, above). **Fixed in v0.3.36 (#33).**
   Before the fix the caller ended up with two slots and renewed one. `FullError.Holders` and the
   SDK's `HeldError.Owners` could then name the caller itself. The CLI's `release --slots` and
   `renew --slots` find the slot by owner name (`Semaphore.Find`, the lowest-numbered match), so

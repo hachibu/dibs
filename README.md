@@ -220,7 +220,7 @@ and the contract test had all missed, each needing a timing no one would write a
 
 Each is fixed, with a regression test, in v0.3.22 to v0.3.28. The semaphore spec found a fourth:
 if the reply to a slot's write is lost and the SDK retries it, the client didn't recognize its
-own lock and took a second slot. Fixed in v0.3.34.
+own lock and took a second slot. Fixed in v0.3.36.
 
 The spec also checks the code directly: TLC generates random runs of the protocol, and a Go test
 replays each one, request by request, against the real lock code on a fake S3, failing at the
