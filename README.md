@@ -3,6 +3,7 @@
 Call dibs on anything. 🔒 Global locks for the scripts, teammates and AI agents who all want
 the same thing at the same time. Use a mutex when only one can have it, or a semaphore when up to N
 can. No server, no database: a lock is a tiny file in S3, and S3 only lets one of you create it.
+The protocol is model-checked with [TLA+](#checked-with-tla).
 
 ## Demos
 
@@ -197,12 +198,43 @@ sees only part of the pool, and one using more lets extra holders in. Each attem
 requests (a refused write and a read per slot), so semaphores suit pools of a few to a few dozen
 slots, not thousands.
 
+### Checked with TLA+
+
+The protocol is also written as [TLA+](https://lamport.azurewebsites.net/tla/tla.html)
+specifications in [`spec/`](spec/), one for the mutex and one for the semaphore. On every pull
+request, the TLC model checker tries every interleaving of clients racing for a lock, with clocks
+that disagree, clients that freeze mid-request and clients that crash while holding it: about 6.6
+million states for the mutex alone. It checks that:
+
+- no conditional write is ever lost: S3 only accepts a change based on the version you read;
+- a late renew or release never touches a lock someone else now holds;
+- two clients can both believe they hold the lock only in the cases the Caveat below describes.
+
+It earned its keep on day one. It found three bugs that the race detector, property tests, fuzzing
+and the contract test had all missed, each needing a timing no one would write a test for:
+
+- the same person on two machines shared one owner name, so one machine could renew or release a
+  lock the other had just taken over;
+- the Go SDK trusted its lease for one request's latency after other clients could take it over;
+- `dibs run` kept running its command after losing the lock.
+
+Each is fixed, with a regression test, in v0.3.22 to v0.3.28. The semaphore spec found a fourth:
+if the reply to a slot's write is lost and the SDK retries it, the client doesn't recognize its
+own lock and takes a second slot. A fix is in progress.
+
+The spec also checks the code directly: TLC generates random runs of the protocol, and a Go test
+replays each one, request by request, against the real lock code on a fake S3, failing at the
+first step where they disagree. [`spec/README.md`](spec/README.md) walks through what is modelled
+and every counterexample in plain words.
+
 ### Caveat
 
 Expiry depends on clocks, so a holder that freezes for longer than its lease may still believe it
-holds the lock. `dibs run` stops COMMAND at the lease's deadline if no renewal got through, but
-until COMMAND exits (it gets a 10s grace) both may run. For anything critical, also have the
-protected resource reject stale callers.
+holds the lock. The spec makes this exact: mutual exclusion holds only while the clock difference
+between clients plus the longest freeze stays within the margin a holder keeps before its lease
+ends, and dibs keeps none. `dibs run` stops COMMAND at the lease's deadline if no renewal got
+through, but until COMMAND exits (it gets a 10s grace) both may run. For anything critical, also
+have the protected resource reject stale callers.
 
 ## Development
 
