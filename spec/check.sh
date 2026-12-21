@@ -3,11 +3,13 @@
 # (each config checks the spec its name starts with) and checks each outcome:
 # the "should pass" configs must pass, and the others must fail with exactly the
 # expected violation, so a change that makes them pass (or fail differently) is caught.
-# Usage: spec/check.sh <path to tla2tools.jar> <metadir>
+# Usage: spec/check.sh <path to tla2tools.jar> <metadir> [Mutex|Semaphore]
+# With a spec name, only that spec's configs are checked.
 set -euo pipefail
 
 jar=${1:?path to tla2tools.jar required}
 meta=${2:?metadir required}
+only=${3:-}
 cd "$(dirname "$0")"
 
 # config | expected: "pass", or the line TLC prints for the expected violation
@@ -38,6 +40,7 @@ for check in "${checks[@]}"; do
   want=${check#*|}
   spec=Mutex
   [[ $cfg == Semaphore* ]] && spec=Semaphore
+  [[ -n $only && $spec != "$only" ]] && continue
   log=$(mktemp)
   start=$SECONDS
   set +e
