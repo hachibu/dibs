@@ -2,7 +2,8 @@
 
 `Mutex.tla` is a TLA+ specification of the dibs mutex: the protocol in `internal/lock/lock.go`
 (`TryAcquire`, `Renew`, `Release`) run by several clients against one S3 object, with the SDK
-lease (`pkg/dibs/lease.go`) deciding when a client stops believing it holds the lock. TLC checks
+lease (`pkg/dibs/lease.go`) and `dibs run` (`internal/cli/run.go`) deciding when a client stops
+believing it holds the lock. TLC checks
 it under each config `check.sh` lists. The semaphore has its own spec, `Semaphore.tla` (see
 [The semaphore, in TLA+](#the-semaphore-in-tla) below). `MutexTrace.tla` writes behaviours of
 the mutex spec that a Go test replays against the code
@@ -35,10 +36,18 @@ fails the build.
   - release: `GET`, an owner check, then `DELETE If-Match`. If the lock changed in between, read
     again, and give up with `ErrReleaseRace` after the second attempt.
   - crash: a client can die at any point and leave its lock behind, which is why leases expire.
-- **Belief**: `held[c]` is the SDK's `Lease.Lost` not yet being closed, i.e. the protected work
-  may still be running. A holder gives up when its own clock says `now - last >= TTL`, where
-  `last` is when its last acquire or renew succeeded (`keepAlive`). `Margin` lets a holder give up
-  that many ticks early. The code has no margin, so every config but `MutexMargin` uses 0.
+- **Belief**: `held[c]` is the SDK's `Lease.Lost` not yet being closed, or `dibs run` not yet
+  having stopped COMMAND, i.e. the protected work may still be running. Both now go by the same
+  deadline (the SDK since v0.3.25, #24; `dibs run` since v0.3.28, #28): `acquired_at + TTL` on the
+  holder's clock, the deadline other clients go by, where `acquired_at` is the value the holder
+  wrote: the acquire's lock (read before the create `PUT`, reused for a takeover) or a renewal's
+  `s.Now()` (read after its `GET`, before its `PUT`). So `last[c]` is that `acquired_at`, not the
+  time the response arrived, and the holder stops believing exactly when its clock reaches
+  `last + TTL`, even while a renewal is waiting for S3. Once it has stopped, it stays stopped: a
+  holder renews only before its deadline, a renewal that lands after it does not revive the
+  lease, and an acquire that wins after its deadline releases at once. `held[c]` is cleared only
+  by a step of `c`: protected work that froze may still act when it wakes. `Margin` lets a holder
+  give up that many ticks early. The code has no margin, so every config but `MutexMargin` uses 0.
 - **Time**: a discrete global clock `now`. Each client reads `now + skew[c]`, with a fixed skew
   in `0..MaxSkew`, so two clients' clocks differ by at most `MaxSkew`. A lease has expired once
   `clock - acquired_at > TTL` (`Lock.ExpiredAt`). A client that is running finishes each operation
@@ -47,7 +56,11 @@ fails the build.
 - **Freezes**: a client may freeze (take no steps while time passes), for at most `MaxPause` ticks
   in total. A freeze covers a GC pause, a suspended laptop, or a slow S3 request. It can happen
   anywhere: between reading the clock and the `PUT`, between a `GET` and its conditional write, or
-  while holding the lock.
+  while holding the lock. Since the holder's deadline counts from the `acquired_at` it wrote, a
+  freeze during an acquire no longer stretches its belief. A slow renewal no longer does in the
+  code either (the timer closes `Lost` at the deadline while the request waits), but the model
+  cannot tell a slow request from a frozen process, so it keeps `held` until the client's next
+  step: a conservative over-approximation.
 
 **Why plain TLA+ rather than PlusCal.** The interesting part is how time interacts with the
 clients: the clock may only advance when every running client has finished its operation and no
@@ -63,7 +76,6 @@ fine as one action per S3 request, each with a comment naming the code path.
   after a crash (a restarted process is a new client with a new owner name).
 - Transient S3 errors. A failed renew is modelled only as `ErrRenewRace`, and the SDK's
   `ttl/3` renewal cadence is not modelled: a holder may renew at any tick, or not at all.
-- `dibs run`'s own renewal loop. Unlike the SDK, it never stops the command (see below).
 
 ## Properties and results
 
@@ -73,9 +85,9 @@ v1.8.0 runs on 8 cores; times are from a laptop.
 
 | Config | Checks | Result | Distinct states | Time |
 |---|---|---|---|---|
-| `Mutex` | `TypeOK`, `S3Safety`, `NoStaleDelete` (skew 1, freezes 2, crashes) | holds | 6,636,697 | ~35 s |
-| `MutexSafe` | all four, with no freezes and no skew | holds | 2,051 | <1 s |
-| `MutexMargin` | `MutualExclusion` with skew 1, freeze 1, margin 2 | holds | 502,888 | ~2 s |
+| `Mutex` | `TypeOK`, `S3Safety`, `NoStaleDelete` (skew 1, freezes 2, crashes) | holds | 4,015,135 | ~40 s |
+| `MutexSafe` | all four, with no freezes and no skew | holds | 1,931 | 1 s |
+| `MutexMargin` | `MutualExclusion` with skew 1, freeze 1, margin 2 | holds | 390,320 | ~4 s |
 | `MutexCaveat` | `MutualExclusion` with a freeze of 1 tick, no skew | **fails** (expected) | | <1 s |
 | `MutexSkew` | `MutualExclusion` with skew 1, no freeze | **fails** (expected) | | <1 s |
 | `MutexSharedOwner` | `NoStaleDelete` when two clients share an owner name | **fails** (expected) | | ~6 s |
@@ -104,38 +116,46 @@ the ETag read just before is what makes it hold: if a successor takes over betwe
 stops with a `HeldError`.
 
 It **fails** when two clients share an owner name (`MutexSharedOwner`). The CLI's default owner
-is the git email, so `dibs acquire` / `dibs renew` / `dibs release` from two machines or two CI
-jobs share one name. Shortest counterexample, TTL 2, with B's clock one tick ahead of A's:
+used to be the git email alone, so `dibs acquire` / `dibs renew` / `dibs release` from two
+machines or two CI jobs shared one name. Since v0.3.22 (#21) the default adds the machine's
+hostname, so that case is fixed; the protocol limit remains for an explicit `-o OWNER` shared by
+two machines or jobs. Shortest counterexample, TTL 2, with B's clock one tick ahead of A's:
 
 1. A acquires the lock at time 0, under the shared name.
-2. At time 2, by A's clock the lease is not over yet (age 2 is not more than 2), and A starts a
-   renewal.
+2. At time 2, A's clock reaches its deadline (0 + 2): A stops believing it holds the lock and
+   starts releasing it.
 3. B (clock at 3) sees age 3 > 2, takes the lock over and believes it holds it.
-4. A's renew reads the lock, finds its own name on it, and renews B's lock (setting
-   `acquired_at` back to 2, by A's slower clock). Neither A nor B notices: both believe they hold
-   the lock.
+4. A's release reads the lock, finds its own name on it, and deletes B's lock. B still believes
+   it holds a lock that is gone, and anyone may now create it.
 
-A release in A's place deletes B's lock the same way. This is `Store.Renew` / `Store.Release`
-comparing `cur.Owner != owner`: with a shared name the owner check cannot tell the clients
-apart, and the ETag cannot either, because A read the ETag after B's takeover.
+A renewal in A's place (one started before A's deadline, with skew or a freeze) renews B's lock
+the same way, setting `acquired_at` back by A's slower clock. This is `Store.Renew` /
+`Store.Release` comparing `cur.Owner != owner`: with a shared name the owner check cannot tell
+the clients apart, and the ETag cannot either, because A read the ETag after B's takeover.
 
 ### MutualExclusion (fails: the README Caveat)
 
 "At most one client believes it holds the lock" does not hold. Shortest counterexamples:
 
-- **Freeze** (`MutexCaveat`, no skew, TTL 2): A acquires at time 2. At time 4 its lease has one
-  instant left, and A freezes for one tick before it can renew. At time 5 B sees the lease expired
-  (age 3 > 2) and takes it over. A wakes still believing it holds the lock. The SDK only notices on
-  its next renewal, and the protected work may run in the meantime.
+- **Freeze** (`MutexCaveat`, no skew, TTL 2): A acquires at time 0. At time 2 its deadline
+  arrives, and A freezes for one tick before it can act on it. At time 3 B sees the lease expired
+  (age 3 > 2) and takes it over. A wakes still believing it holds the lock: its deadline has
+  passed, so the SDK closes `Lost` (and `dibs run` stops COMMAND) as soon as it runs again, but the
+  protected work may act in the meantime.
 - **Skew alone** (`MutexSkew`, no freeze, TTL 2): A (correct clock) acquires at time 0. At time 2
-  its own clock says the lease has not run out (2 is not more than 2), but C's clock runs one tick
-  ahead, reads 3, sees the lease expired and takes it over. For that moment both believe they hold
-  the lock.
+  A's clock reaches its deadline, but before A has acted on it, C, whose clock runs one tick ahead,
+  reads 3, sees the lease expired and takes it over. For that moment both believe they hold the
+  lock.
 
 The weakest assumption under which it holds, found by sweeping skew, freeze and margin over 0..2
 (TTL 3, clock to 6): `MutualExclusion` holds **exactly when `MaxSkew + MaxPause <= Margin`**. The
 code has `Margin = 0`, so it holds only with no freezes and no skew (`MutexSafe`, which passes).
-`MutexMargin` checks one case of the general rule: skew 1, freeze 1, margin 2.
+`MutexMargin` checks one case of the general rule: skew 1, freeze 1, margin 2. Re-run after the
+belief was changed to the deadline the code now uses (v0.3.25, v0.3.28), the sweep gives the same
+table: the freezes that still break it are those of a holder (between renewals, or during a
+renewal, which the model cannot tell from a slow request). A freeze during an acquire alone no
+longer does: with freezes allowed only during the acquire's requests (TTL 3, clock to 8, freeze 2,
+no skew, no margin) `MutualExclusion` holds, where before the change it failed.
 
 | Margin | holds for (skew, freeze) |
 |---|---|
@@ -145,7 +165,7 @@ code has `Margin = 0`, so it holds only with no freezes and no skew (`MutexSafe`
 
 In plain words: a holder is safe for as long as its own clock is not behind a contender's and it
 never freezes. More generally, if it stopped trusting its lease `M` seconds early, it would be
-safe as long as clock skew plus the longest freeze (a slow request counts) stays under `M`.
+safe as long as clock skew plus the longest freeze of the holder stays under `M`.
 
 ### NoTakeover (sanity, expected to fail)
 
@@ -193,7 +213,9 @@ the outcome and the object left behind. `Mutex.tla` and the check configs are un
   `traces.sh`'s `targets`, TLC model-checks breadth first with `VIEW TraceView` (the spec's
   variables, plus whether the target was reached, so `hist` does not multiply the states), and
   the invariant `Find` writes the first behaviour that reaches it, a shortest one, then fails
-  to stop TLC.
+  to stop TLC. `MutexTraceFindFreeze.cfg` (unique names, one freeze) is used for a renewal
+  that finds another owner's lock (`RenGet held`): now that a holder renews only before its
+  deadline, that takes a holder frozen in the middle of a renewal.
 
 ### Format
 
@@ -262,18 +284,22 @@ therefore told to give every write a new ETag (`UniqueETags`), as real clocks do
 
 ## Things in the code this surfaced
 
-- `dibs run` never stops the command when the lease is lost. `renewLoop` logs
-  "lease renewal failed" and carries on, so the command keeps running even after a renew has seen
-  another owner's lock.
-- The SDK's own deadline is later than the lease. `newLease` starts `last` after `TryAcquire`
-  returns, and a renewal sets it after `Renew` returns. The lock's `acquired_at` is read before
-  the request: before the create `PUT`, and reused for the takeover after a `GET` and a second
-  `PUT`. So the holder trusts its lease for one request latency (more on a takeover) after others
-  may take it over. In the model that latency is a freeze, and with `Margin = 0` any freeze breaks
-  `MutualExclusion`.
-- `keepAlive` only checks `time.Since(last) >= ttl` on its `ttl/3` ticks, after a failed renewal.
-  After transient failures, `Lost` can close up to `ttl/3` after the lease ran out. This is not
-  modelled: in the model a holder gives up exactly at its deadline.
+- **Fixed in v0.3.24 (#22).** `dibs run` never stopped the command when the lease was lost.
+  `renewLoop` logged "lease renewal failed" and carried on, so the command kept running even
+  after a renew had seen another owner's lock.
+- **Fixed in v0.3.25 (#24).** The SDK's own deadline was later than the lease. `newLease` started
+  `last` after `TryAcquire` returned, and a renewal set it after `Renew` returned. The lock's
+  `acquired_at` is read before the request: before the create `PUT`, and reused for the takeover
+  after a `GET` and a second `PUT`. So the holder trusted its lease for one request latency (more
+  on a takeover) after others could take it over. The lease now times itself from the
+  `acquired_at` it wrote, and the model's `last` with it.
+- **Fixed in v0.3.25 (#24) for the SDK and v0.3.28 (#28) for `dibs run`.** The lease was checked
+  only on the `ttl/3` renewal ticks, so after transient failures `Lost` could close (or `dibs run`
+  stop COMMAND) up to `ttl/3` after the lease ran out. Both now wake at the deadline, even while a
+  renewal is waiting for S3, as the model has it.
+- **Fixed in v0.3.22 (#21) for the CLI default.** Two machines run by one person shared the
+  default owner name (see `NoStaleDelete`); the default now includes the hostname. Two clients
+  given the same explicit `-o OWNER` still share one name, and the protocol cannot tell them apart.
 - With a shared owner name, a renew by the holder with the slower clock moves `acquired_at`
   backwards, shortening the successor's lease (see `NoStaleDelete`).
 - The `If-Match` checks rely on every lock body being new. S3's ETag is the MD5 of the body,

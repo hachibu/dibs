@@ -38,10 +38,10 @@ Request(a) ==
 \* What the Go call returns once this step ends it, or "continue" while the
 \* call has more requests to make (its answer then arrives at its next step).
 Outcome(a, c) ==
-    CASE a = "Create" -> IF pc'[c] = "held" THEN "ok" ELSE "continue"
+    CASE a = "Create" -> IF ~store.exists THEN "ok" ELSE "continue"
       [] a = "AcqGet" -> IF pc'[c] = "take" THEN "continue"
                          ELSE IF store.exists THEN "held" ELSE "race"
-      [] a = "Take" -> IF pc'[c] = "held" THEN "ok" ELSE "race"
+      [] a = "Take" -> IF store.exists /\ fresh[c] THEN "ok" ELSE "race"
       [] a \in {"RenGet", "RelGet"} ->
             IF pc'[c] \in {"renput", "reldel"} THEN "continue"
             ELSE IF store.exists THEN "held" ELSE "not_held"

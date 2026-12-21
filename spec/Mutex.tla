@@ -5,8 +5,9 @@
 (*                                                                         *)
 (* Each client action is one S3 request of internal/lock/lock.go, plus    *)
 (* the local decision the code makes on its answer, and is atomic, like   *)
-(* an S3 request. The SDK's lease (pkg/dibs/lease.go) decides when a      *)
-(* client stops believing it holds the lock.                               *)
+(* an S3 request. The SDK's lease (pkg/dibs/lease.go) and `dibs run`     *)
+(* (internal/cli/run.go) decide when a client stops believing it holds   *)
+(* the lock; they agree on when.                                           *)
 (***************************************************************************)
 EXTENDS Integers, TLC
 
@@ -39,7 +40,7 @@ VARIABLES
     pc,         \* where each client is in its current operation
     lk,         \* lk[c]: acquired_at of the lock c is trying to create or take over
     fresh,      \* fresh[c]: the ETag c last read is still the object's ETag
-    last,       \* last[c]: c's clock when its last acquire or renew succeeded
+    last,       \* last[c]: acquired_at of c's last successful acquire or renew
     held,       \* held[c]: c believes it holds the lock (Lease.Lost not closed)
     tries,      \* tries[c]: failed deletes in this release (Release makes 2)
     paused,     \* paused[c]: c is frozen and takes no steps
@@ -60,7 +61,11 @@ LocalNow(c) == now + skew[c]
 \* Lock.ExpiredAt: a lease has run out once its age exceeds the TTL.
 Expired(l, t) == t - l.acq > TTL
 
-\* keepAlive marks the lease lost once time.Since(last) >= ttl. Margin > 0
+\* The lease's deadline is acquired_at + TTL on the holder's clock (the
+\* Store's clock): the deadline other clients go by. `last` is the acquired_at
+\* the holder wrote, read before the request that wrote it, and Lost closes
+\* exactly at the deadline, even while a renewal is waiting for S3 (the SDK's
+\* keepAlive since v0.3.25, `dibs run`'s renewLoop since v0.3.28). Margin > 0
 \* models a holder that gives up that many ticks early (the code does not).
 BeliefOver(c) == LocalNow(c) - last[c] >= TTL - Margin
 
@@ -120,13 +125,21 @@ Put(c, owner, acq, by) ==
     /\ store' = [exists |-> TRUE, owner |-> owner, acq |-> acq, by |-> by, w |-> c]
     /\ fresh' = [d \in Clients |-> FALSE]
 
-\* c holds the lock: TryAcquire returned nil and newLease started (last = now).
+\* c won the lock: TryAcquire returned nil and newLease (or `dibs run`'s
+\* renewLoop) started, with its deadline at lk[c] + TTL, the acquired_at
+\* just written. If a freeze during the acquire already took c past that
+\* deadline, Lost closes at once and c releases.
 Won(c) ==
-    /\ held' = [held EXCEPT ![c] = TRUE]
-    /\ last' = [last EXCEPT ![c] = LocalNow(c)]
-    /\ Goto(c, "held")
-    /\ lk' = [lk EXCEPT ![c] = 0]
-    /\ tries' = [tries EXCEPT ![c] = 0]
+    IF LocalNow(c) - lk[c] >= TTL - Margin
+    THEN /\ Goto(c, "relget")
+         /\ lk' = [lk EXCEPT ![c] = 0]
+         /\ tries' = [tries EXCEPT ![c] = 0]
+         /\ UNCHANGED <<last, held>>
+    ELSE /\ held' = [held EXCEPT ![c] = TRUE]
+         /\ last' = [last EXCEPT ![c] = lk[c]]
+         /\ Goto(c, "held")
+         /\ lk' = [lk EXCEPT ![c] = 0]
+         /\ tries' = [tries EXCEPT ![c] = 0]
 
 \* c stops believing it holds the lock and calls Lease.Release: its work is
 \* done, its lease ran out (keepAlive's markLost), or a renew found it gone.
@@ -183,11 +196,13 @@ Take(c) ==
 
 ----------------------------------------------------------------------------
 (* Renew. keepAlive (and `dibs run`'s renewLoop) call Store.Renew every   *)
-(* ttl/3; here a holder renews at most once per tick of its clock.        *)
+(* ttl/3; here a holder renews at most once per tick of its clock, and    *)
+(* only before its deadline: once Lost is closed it stays so.             *)
 
 BeginRenew(c) ==
     /\ pc[c] = "held"
     /\ LocalNow(c) > last[c]
+    /\ ~BeliefOver(c)
     /\ Goto(c, "renget")
     /\ UNCHANGED <<now, skew, store, lk, fresh, last, held, tries, paused, pauseLeft>>
 
@@ -202,17 +217,27 @@ RenGet(c) ==
        ELSE Lost(c)
     /\ UNCHANGED <<now, skew, store, paused, pauseLeft>>
 
-\* PUT If-Match, same owner, acquired_at = s.Now(). ErrRenewRace (or
-\* NoSuchKey) is not a HeldError: keepAlive keeps the lease and retries.
+\* PUT If-Match, same owner, acquired_at = s.Now() (read once the GET has
+\* answered, before the PUT): the new deadline. If a freeze took c past its
+\* old deadline first, Lost is already closed: the PUT still lands, but c
+\* releases. ErrRenewRace (or NoSuchKey) is not a HeldError: keepAlive keeps
+\* the lease and retries.
 RenPut(c) ==
     /\ pc[c] = "renput"
     /\ IF store.exists /\ fresh[c]
        THEN /\ Put(c, store.owner, LocalNow(c), store.by)
-            /\ last' = [last EXCEPT ![c] = LocalNow(c)]
+            /\ IF BeliefOver(c)
+               THEN /\ held' = [held EXCEPT ![c] = FALSE]
+                    /\ last' = [last EXCEPT ![c] = 0]
+                    /\ Goto(c, "relget")
+                    /\ UNCHANGED <<lk, tries>>
+               ELSE /\ last' = [last EXCEPT ![c] = LocalNow(c)]
+                    /\ Goto(c, "held")
+                    /\ UNCHANGED <<lk, held, tries>>
        ELSE /\ fresh' = [fresh EXCEPT ![c] = FALSE]
-            /\ UNCHANGED <<store, last>>
-    /\ Goto(c, "held")
-    /\ UNCHANGED <<now, skew, lk, held, tries, paused, pauseLeft>>
+            /\ Goto(c, "held")
+            /\ UNCHANGED <<store, lk, last, held, tries>>
+    /\ UNCHANGED <<now, skew, paused, pauseLeft>>
 
 ----------------------------------------------------------------------------
 (* Release: Store.Release(owner, force = FALSE), at most 2 attempts.      *)

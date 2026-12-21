@@ -16,26 +16,26 @@
 {"step":15,"act":"Crash","client":"c2","clock":1}
 {"step":16,"act":"Tick","now":2}
 {"step":17,"act":"Tick","now":3}
-{"step":18,"act":"BeginRenew","client":"c1","clock":3}
+{"step":18,"act":"BeginRelease","client":"c1","clock":3}
 {"step":19,"act":"BeginAcquire","client":"c3","clock":4,"acq":4}
 {"step":20,"act":"Create","client":"c3","clock":4,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"shared","acq":1},"owner":"c3","acq":4}
 {"step":21,"act":"AcqGet","client":"c3","clock":4,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":1}}
-{"step":22,"act":"RenGet","client":"c1","clock":3,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":1}}
-{"step":23,"act":"RenPut","client":"c1","clock":3,"fresh":true,"req":"PUT If-Match","out":"ok","s3":{"exists":true,"owner":"shared","acq":3},"owner":"shared","acq":3}
-{"step":24,"act":"Take","client":"c3","clock":4,"fresh":false,"req":"PUT If-Match","out":"race","s3":{"exists":true,"owner":"shared","acq":3},"owner":"c3","acq":4}
-{"step":25,"act":"Tick","now":4}
-{"step":26,"act":"Tick","now":5}
-{"step":27,"act":"BeginRenew","client":"c1","clock":5}
-{"step":28,"act":"BeginAcquire","client":"c3","clock":6,"acq":6}
-{"step":29,"act":"RenGet","client":"c1","clock":5,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":3}}
-{"step":30,"act":"RenPut","client":"c1","clock":5,"fresh":true,"req":"PUT If-Match","out":"ok","s3":{"exists":true,"owner":"shared","acq":5},"owner":"shared","acq":5}
-{"step":31,"act":"Create","client":"c3","clock":6,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"shared","acq":5},"owner":"c3","acq":6}
-{"step":32,"act":"AcqGet","client":"c3","clock":6,"fresh":false,"req":"GET","out":"held","s3":{"exists":true,"owner":"shared","acq":5}}
-{"step":33,"act":"Tick","now":6}
-{"step":34,"act":"BeginRelease","client":"c1","clock":6}
-{"step":35,"act":"BeginAcquire","client":"c3","clock":7,"acq":7}
-{"step":36,"act":"Create","client":"c3","clock":7,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"shared","acq":5},"owner":"c3","acq":7}
-{"step":37,"act":"RelGet","client":"c1","clock":6,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":5}}
-{"step":38,"act":"AcqGet","client":"c3","clock":7,"fresh":false,"req":"GET","out":"held","s3":{"exists":true,"owner":"shared","acq":5}}
-{"step":39,"act":"RelDel","client":"c1","clock":6,"fresh":true,"req":"DELETE If-Match","out":"ok","s3":{"exists":false,"owner":"none","acq":0}}
-{"step":40,"act":"BeginAcquire","client":"c1","clock":6,"acq":6}
+{"step":22,"act":"RelGet","client":"c1","clock":3,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":1}}
+{"step":23,"act":"RelDel","client":"c1","clock":3,"fresh":true,"req":"DELETE If-Match","out":"ok","s3":{"exists":false,"owner":"none","acq":0}}
+{"step":24,"act":"Take","client":"c3","clock":4,"fresh":false,"req":"PUT If-Match","out":"race","s3":{"exists":false,"owner":"none","acq":0},"owner":"c3","acq":4}
+{"step":25,"act":"BeginAcquire","client":"c1","clock":3,"acq":3}
+{"step":26,"act":"Create","client":"c1","clock":3,"fresh":false,"req":"PUT If-None-Match","out":"ok","s3":{"exists":true,"owner":"shared","acq":3},"owner":"shared","acq":3}
+{"step":27,"act":"Tick","now":4}
+{"step":28,"act":"BeginAcquire","client":"c3","clock":5,"acq":5}
+{"step":29,"act":"BeginRenew","client":"c1","clock":4}
+{"step":30,"act":"RenGet","client":"c1","clock":4,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":3}}
+{"step":31,"act":"Create","client":"c3","clock":5,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"shared","acq":3},"owner":"c3","acq":5}
+{"step":32,"act":"AcqGet","client":"c3","clock":5,"fresh":false,"req":"GET","out":"held","s3":{"exists":true,"owner":"shared","acq":3}}
+{"step":33,"act":"RenPut","client":"c1","clock":4,"fresh":true,"req":"PUT If-Match","out":"ok","s3":{"exists":true,"owner":"shared","acq":4},"owner":"shared","acq":4}
+{"step":34,"act":"Tick","now":5}
+{"step":35,"act":"BeginRelease","client":"c1","clock":5}
+{"step":36,"act":"BeginAcquire","client":"c3","clock":6,"acq":6}
+{"step":37,"act":"RelGet","client":"c1","clock":5,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"shared","acq":4}}
+{"step":38,"act":"Create","client":"c3","clock":6,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"shared","acq":4},"owner":"c3","acq":6}
+{"step":39,"act":"AcqGet","client":"c3","clock":6,"fresh":false,"req":"GET","out":"held","s3":{"exists":true,"owner":"shared","acq":4}}
+{"step":40,"act":"RelDel","client":"c1","clock":5,"fresh":true,"req":"DELETE If-Match","out":"ok","s3":{"exists":false,"owner":"none","acq":0}}

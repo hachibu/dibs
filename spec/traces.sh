@@ -7,7 +7,7 @@
 # Random behaviours: TLC's simulation mode, once per config below, into outdir/<subdir>.
 # TLC runs with one worker, so a seed always writes the same behaviours.
 # With "find": also a shortest behaviour reaching each step in `targets`, by model
-# checking MutexTraceFind.cfg, into outdir/found. Each subdirectory is emptied first.
+# checking MutexTraceFind.cfg (or the config a target names), into outdir/found. Each subdirectory is emptied first.
 set -euo pipefail
 
 jar=${1:?path to tla2tools.jar required}
@@ -31,7 +31,8 @@ configs=(
   "MutexTraceTwins|twins|1"
 )
 
-# Steps that random behaviours seldom reach; "<action> <outcome>", as in the traces.
+# Steps that random behaviours seldom reach; "<action> <outcome>", as in the traces,
+# then "|<config>" if not MutexTraceFind.
 targets=(
   "RelDel release_race"
   "RelDel not_held"
@@ -39,6 +40,7 @@ targets=(
   "RenPut no_such_key"
   "RenGet not_held"
   "RelGet not_held"
+  "RenGet held|MutexTraceFindFreeze"
 )
 
 # tlc <dir> <metadir name> <args...>: runs TLC in dir; prints its output if it fails
@@ -83,17 +85,20 @@ if [[ $find == find ]]; then
   dir="$out/found"
   rm -rf "$dir"
   mkdir -p "$dir"
-  for target in "${targets[@]}"; do
-    cfg="$meta/MutexTraceFind-${target// /-}.cfg"
-    sed "s/^    Target = .*/    Target = \"$target\"/" "$spec/MutexTraceFind.cfg" >"$cfg"
+  for entry in "${targets[@]}"; do
+    target=${entry%%|*}
+    base=MutexTraceFind
+    [[ $entry == *"|"* ]] && base=${entry#*|}
+    cfg="$meta/$base-${target// /-}.cfg"
+    sed "s/^    Target = .*/    Target = \"$target\"/" "$spec/$base.cfg" >"$cfg"
     # Find fails (exit 12, an invariant violated) once it has written the behaviour.
-    ok=12 tlc "$dir" "MutexTraceFind" -config "$cfg" "$spec/MutexTrace.tla"
+    ok=12 tlc "$dir" "$base" -config "$cfg" "$spec/MutexTrace.tla"
     rm -f "$cfg"
     file="$dir/behaviour-${target// /-}.ndjson"
     if [[ ! -s $file ]]; then
-      echo "FAIL MutexTraceFind: no behaviour reaches \"$target\""
+      echo "FAIL $base: no behaviour reaches \"$target\""
       exit 1
     fi
-    echo "ok   MutexTraceFind: $(($(wc -l <"$file") - 1)) steps to \"$target\" in $file"
+    echo "ok   $base: $(($(wc -l <"$file") - 1)) steps to \"$target\" in $file"
   done
 fi
