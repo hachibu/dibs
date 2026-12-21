@@ -386,7 +386,8 @@ most 1 tick. TLC v1.8.0 on 10 cores; times are from a laptop.
 | `SemaphoreFull` | `NeverFull` (sanity check) | **fails** (expected) | | <1 s |
 
 Checked once, not in CI (too slow): with one lost acquire reply, skew 1 and freeze 1, `TypeOK`,
-`AtMostN`, `S3Safety` and `NoStaleDelete` still hold (67,478,890 distinct states, ~8 min).
+`AtMostN`, `NoDoubleSlot`, `S3Safety` and `NoStaleDelete` hold (21,773,404 distinct states,
+~3 min, with the fix).
 
 The liveness configs use `FairSpec` (weak fairness on each client's protocol steps and on the
 clock) and no `SYMMETRY`, which TLC cannot use soundly for liveness.
