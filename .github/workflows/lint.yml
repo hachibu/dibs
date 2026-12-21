@@ -24,6 +24,10 @@ jobs:
       - uses: golangci/golangci-lint-action@v10.0.0 # no moving v10 tag yet
         with:
           version: v2.11.1
+          # Don't validate .golangci.yml against the JSON schema: that downloads it from
+          # golangci-lint.run, and a timeout there failed lint. golangci-lint still parses
+          # the config when it runs, and pre-commit runs the same linters locally.
+          verify: false
       - run: go mod tidy -diff
       - run: make nilaway
       - run: make vuln
