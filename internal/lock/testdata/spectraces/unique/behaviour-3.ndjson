@@ -37,5 +37,5 @@
 {"step":36,"act":"Tick","now":6}
 {"step":37,"act":"Tick","now":7}
 {"step":38,"act":"BeginAcquire","client":"c3","clock":8,"acq":8}
-{"step":39,"act":"BeginRelease","client":"c2","clock":7}
-{"step":40,"act":"Create","client":"c3","clock":8,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"c2","acq":5},"owner":"c3","acq":8}
+{"step":39,"act":"Create","client":"c3","clock":8,"fresh":false,"req":"PUT If-None-Match","out":"continue","s3":{"exists":true,"owner":"c2","acq":5},"owner":"c3","acq":8}
+{"step":40,"act":"AcqGet","client":"c3","clock":8,"fresh":false,"req":"GET","out":"continue","s3":{"exists":true,"owner":"c2","acq":5}}
