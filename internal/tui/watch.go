@@ -372,17 +372,12 @@ func (m watchModel) table() string {
 			owner += dimmed.Render("  ★ you")
 		}
 
-		age := lock.Dur(l.Age())
-		if released {
-			age = "-"
-		}
-
-		rows[i] = []string{marker, e.Key, owner, age, lease, state}
+		rows[i] = []string{marker, e.Key, owner, lease, state}
 	}
 
 	return lipgloss.NewStyle().MarginLeft(1).Render(table.New().
 		Border(lipgloss.RoundedBorder()).BorderStyle(lipgloss.NewStyle().Foreground(purple)).
-		Headers("", "KEY", "OWNER", "AGE", "LEASE", "STATE").
+		Headers("", "KEY", "OWNER", "LEASE", "STATE").
 		Rows(rows...).
 		StyleFunc(func(row, col int) lipgloss.Style {
 			st := lipgloss.NewStyle().Padding(0, 1)
