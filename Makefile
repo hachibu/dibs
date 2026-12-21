@@ -69,14 +69,10 @@ actionlint: ## Lint the GitHub Actions workflows (rhysd/actionlint)
 
 # GOPRIVATE: fetch the base release straight from GitHub. Right after a release the Go proxy and
 # checksum database answer "not found" for the new tag, and cache that answer for a while.
-api: ## gorelease: VERSION must be a valid bump for the API changes since the latest tag
+api: ## gorelease: the next release (BUMP=patch|minor|major, default patch) must suit the API changes
 	@base=$$(git tag --list 'v*' --sort=-v:refname | head -n1); \
-	version=$$(tr -d '[:space:]' < VERSION); \
-	if [ -z "$$version" ]; then echo "api: VERSION is empty" >&2; exit 1; fi; \
-	if [ "$$version" = "$$base" ]; then \
-		echo "api: VERSION is $$version, the latest tag; bump it to compare the API" >&2; exit 1; \
-	fi; \
-	if [ -z "$$base" ]; then echo "api: no v* tag found (git fetch --tags?); checking VERSION alone"; fi; \
+	version=$$(.github/scripts/next-version.sh $(or $(BUMP),patch)); \
+	if [ -z "$$base" ]; then echo "api: no v* tag found (git fetch --tags?); checking $$version alone"; fi; \
 	echo "api: $${base:-none} -> $$version"; \
 	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version

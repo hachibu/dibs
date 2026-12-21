@@ -26,7 +26,7 @@ this file covers how to change it.
 | `make unit` | `go test -race` without the `integration` build tag. |
 | `make lint` | golangci-lint (nearly every linter, see `.golangci.yml`), nilaway, actionlint, `go mod tidy -diff`. |
 | `make check` | `make lint` and `make test`. Run it before pushing. |
-| `make api` | gorelease against the latest tag: lists API changes and fails unless `VERSION` is a valid bump for them (enforced from v1). Needs a clean working tree (commit first). |
+| `make api` | gorelease against the latest tag: lists API changes and fails unless the next release (`BUMP=patch`, the default, or `minor`/`major`) is a valid version for them (enforced from v1). Needs a clean working tree (commit first). |
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
 | `make tla` | TLC on the TLA+ specs of the mutex and semaphore protocols (`spec/`, see its README); `make tla-mutex` or `make tla-semaphore` checks one. Needs Java 11+; runs in CI (one job per spec), not in pre-commit. |
@@ -42,20 +42,23 @@ skip it with `--no-verify`; fix what it reports.
 `main` is protected: no direct pushes, no bypass, squash merges only, signed commits.
 
 1. Branch from the latest `main`.
-2. Raise `VERSION` (`vX.Y.Z`) above both `main`'s and the latest tag, or the `version` check
-   fails. Patch for fixes and internal changes, minor for new features or anything that breaks
-   `pkg/dibs` while dibs is v0. The `version` check also runs `make api` (gorelease), which
-   compares the module's exported API with the latest tag and fails on an invalid version.
-   While the latest tag is v0 it only lists API changes; from v1, adding to the API needs a
-   minor bump and breaking it is rejected (that needs a new `/v2` module path).
+2. Don't pick a version: the release workflow does when the PR merges. It raises the latest
+   tag's patch, or its minor or major if the PR has a `release:minor` or `release:major` label.
+   Label `release:minor` for new features or anything that breaks `pkg/dibs` while dibs is v0.
+   The `version` check runs `make api` (gorelease) with that bump, comparing the module's
+   exported API with the latest tag. While the latest tag is v0 it only lists API changes;
+   from v1, adding to the API needs `release:minor` and breaking it is rejected (that needs a
+   new `/v2` module path).
 3. Write the PR description as release notes: it becomes the GitHub release's notes when the
    PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
    with a line saying whether the command line or the public Go SDK changed.
 4. The PR needs the required checks (`test`, `lint`, `version`, `tla-mutex`, `tla-semaphore`)
-   to pass, and must be up to date with `main`. The TLA+ checks take several minutes: run
-   `make tla` locally first when you change `spec/` or the protocol in `internal/lock`.
-5. On merge, CI runs `make test`, tags `VERSION`, publishes the GitHub release, and checks that
-   `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that version.
+   to pass. It doesn't need to be up to date with `main`. The TLA+ checks take several
+   minutes: run `make tla` locally first when you change `spec/` or the protocol in
+   `internal/lock`.
+5. On merge, CI runs `make test`, tags the next version, publishes the GitHub release, and
+   checks that `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that
+   version.
 
 Things that catch people out:
 
@@ -66,13 +69,12 @@ Things that catch people out:
   after a code change, the code no longer does what the spec says; fix the code, or the spec
   if the change is intended.
 
-- Open PRs that each raise `VERSION` conflict on it. Merge them one at a time and rebase the
-  next onto `main`, keeping its own version.
 - Don't stack a PR on another PR's branch: deleting the base branch on merge closes the stacked
   PR for good.
 - Tags are created by CI. Run `git fetch --tags` after a release, or local builds will report
   an older version.
-- Dependabot PRs pass the `version` check without a bump; they ship with the next release.
+- Each merge to `main` is released, Dependabot's included. If merges land while a release is
+  running, the next release covers all of them, with their notes merged.
 
 ## Code style
 
