@@ -284,23 +284,21 @@ func List(st lock.Store, prefix string) int {
 		return 0
 	}
 
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "KEY\tOWNER\tAGE\tLEASE")
+	writeList(os.Stdout, es)
+
+	return 0
+}
+
+// writeList prints locks as a table: key, owner and how much lease is left.
+func writeList(w io.Writer, es []lock.Entry) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "KEY\tOWNER\tLEASE")
 
 	for _, e := range es {
-		_, _ = fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\n",
-			e.Key,
-			e.Lock.Owner,
-			lock.Dur(e.Lock.Age()),
-			lock.LeaseText(e.Lock),
-		)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", e.Key, e.Lock.Owner, lock.LeaseText(e.Lock))
 	}
 
 	_ = tw.Flush()
-
-	return 0
 }
 
 // Init creates the bucket (if needed) and saves it as the default.
