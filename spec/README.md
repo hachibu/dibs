@@ -3,8 +3,9 @@
 `Mutex.tla` is a TLA+ specification of the dibs mutex: the protocol in `internal/lock/lock.go`
 (`TryAcquire`, `Renew`, `Release`) run by several clients against one S3 object, with the SDK
 lease (`pkg/dibs/lease.go`) deciding when a client stops believing it holds the lock. TLC checks
-it under each config `check.sh` lists. The semaphore is not specified yet. `MutexTrace.tla`
-writes behaviours of the spec that a Go test replays against the code
+it under each config `check.sh` lists. The semaphore has its own spec, `Semaphore.tla` (see
+[The semaphore, in TLA+](#the-semaphore-in-tla) below). `MutexTrace.tla` writes behaviours of
+the mutex spec that a Go test replays against the code
 ([below](#replaying-behaviours-against-the-code)).
 
 ```sh
@@ -281,3 +282,184 @@ therefore told to give every write a new ETag (`UniqueETags`), as real clocks do
   overwrite the new lock. The code makes this practically impossible with nanosecond
   `acquired_at` values; a coarse clock with shared owner names would not. The spec models
   ETags as always new, which the replay found against whole-second clocks.
+
+# The semaphore, in TLA+
+
+`Semaphore.tla` specifies the dibs semaphore (`internal/lock/semaphore.go`): N slots, each an
+ordinary dibs lock at `KEY/slot-0` … `KEY/slot-(N-1)`, taken by `Semaphore.TryAcquire` and then
+renewed and released by the SDK lease (`pkg/dibs/semaphore.go`, `pkg/dibs/lease.go`) on the one
+slot it won. It is written like `Mutex.tla`, with the same conventions (atomic conditional S3
+requests, `fresh[c]` instead of ETags, fixed per-client skew, freezes within a `MaxPause` budget,
+crashes, the `Tick` enabling condition, beliefs `held[c]`, `Margin`), and is checked by the same
+`check.sh` under each `Semaphore*.cfg`. It does not share a module with `Mutex.tla`: the per-slot
+store and the pass over the slots change nearly every action, so the two specs stand alone and
+read alike.
+
+## What is modelled
+
+- **S3**: one object per slot key. Each slot behaves exactly like the mutex's object; a write to
+  one slot makes only that slot's ETags stale.
+- **Acquire** is one pass of `Semaphore.TryAcquire`: the caller builds one lock with
+  `acquired_at = now` (`Semaphore.try`, or the CLI's `acquire` loop), picks a random start slot,
+  and tries each slot in turn with `Store.TryAcquire` (create, `GET` and expiry check, takeover),
+  stopping at the first win. A `HeldError` or `ErrRace` on a slot moves on to the next slot with
+  the same lock, so a freeze mid-pass makes the later slots' `acquired_at` older. After the last
+  slot the pass returns `ErrRace` (retry at once) or `*FullError` (poll); the model has no poll
+  timer, so both send the client back to try again.
+- **Renew and release** are the mutex's, on the slot won: the SDK lease holds that slot's
+  `Store`, so it never calls `Semaphore.Find`.
+- **Belief**: as the SDK lease (since #24) has it, a lease's deadline is `acquired_at + TTL` on the
+  holder's clock (the Store's clock), where `acquired_at` is the value the holder wrote: the
+  pass's lock on acquire, `s.Now()` on renew. So `last[c]` is that `acquired_at`, not the time the
+  response arrived, and `Lost` closes exactly at the deadline. Once it has closed it stays closed:
+  a holder renews only before its deadline, a renew that lands after it does not revive the
+  lease, and a pass that wins a slot already past its deadline releases it at once. As in the
+  mutex, `held[c]` is cleared only by a step of `c`: protected work that checked `Lost` and then
+  froze may still act when it wakes.
+- **Lost replies** (`MaxLost`): an acquire `PUT` (create or takeover) that lands but whose reply
+  is lost, so the AWS SDK's default retryer sends it again (a reset connection, a timeout, a 500).
+  The retried create gets `PreconditionFailed` (the object is there now: the client's own), and
+  the retried takeover gets `PreconditionFailed` too (the ETag changed: the client's own write).
+- **Disagreeing on N** (`Wide`): clients in `Wide` use N + 1 slots.
+- **Crashes** can be turned off (`Crashes = FALSE`) for the liveness checks.
+
+**Left out on purpose**, beyond the mutex's list (force release and renew, locks with no TTL,
+clock drift, transient errors other than lost acquire replies, the `ttl/3` renewal cadence,
+`dibs run`'s renewal loop):
+- Shared owner names. The mutex spec already shows what they break, slot by slot (`NoStaleDelete`);
+  here every client's name is unique, as the SDK makes it.
+- `Semaphore.Find`, used only by the CLI's `release --slots` and `renew --slots` (see below), and
+  `Held`/`status`, which only read.
+- Lost replies on renew and release. Those requests run on a slot already held, exactly as in the
+  mutex.
+- Replaying behaviours against the code: only the mutex spec writes traces (`MutexTrace.tla`) so
+  far.
+
+## Properties and results
+
+The bounds are N = 2 slots and 3 clients (2 in `SemaphoreStarve`). TTL is 2 (3 in
+`SemaphoreSafe` and `SemaphoreMargin`). The clock runs to 4, or to 5 in `SemaphoreCaveat` and
+`SemaphoreSkew`, 6 with TTL 3, and 3 in the liveness checks. Skew is 0..1 and freezes total at
+most 1 tick. TLC v1.8.0 on 10 cores; times are from a laptop.
+
+| Config | Checks | Result | Distinct states | Time |
+|---|---|---|---|---|
+| `Semaphore` | `TypeOK`, `AtMostN`, `NoDoubleSlot`, `S3Safety`, `NoStaleDelete` (skew 1, freeze 1, crashes) | holds | 9,185,323 | ~60 s |
+| `SemaphoreSafe` | all of those and `BeliefAtMostN`, with no freezes and no skew | holds | 34,524 | 1 s |
+| `SemaphoreMargin` | `BeliefAtMostN` with skew 1, freeze 1, margin 2 | holds | 6,235,892 | ~33 s |
+| `SemaphoreLive` | `Progress` (liveness, no crashes) | holds | 33,084 | 2 s |
+| `SemaphoreCaveat` | `BeliefAtMostN` with a freeze of 1 tick, no skew | **fails** (expected) | | 2 s |
+| `SemaphoreSkew` | `BeliefAtMostN` with skew 1, no freeze | **fails** (expected) | | 1 s |
+| `SemaphoreLostReply` | `NoDoubleSlot` when one acquire reply is lost | **fails** (expected) | | 1 s |
+| `SemaphoreWide` | `AtMostN` when one client uses N + 1 slots | **fails** (expected) | | <1 s |
+| `SemaphoreStarve` | `NoStarvation` (liveness, 2 clients) | **fails** (expected) | | 1 s |
+| `SemaphoreSanity` | `NoTakeover` (sanity check) | **fails** (expected) | | 1 s |
+| `SemaphoreFull` | `NeverFull` (sanity check) | **fails** (expected) | | <1 s |
+
+Checked once, not in CI (too slow): with one lost acquire reply, skew 1 and freeze 1, `TypeOK`,
+`AtMostN`, `S3Safety` and `NoStaleDelete` still hold (67,478,890 distinct states, ~8 min).
+
+The liveness configs use `FairSpec` (weak fairness on each client's protocol steps and on the
+clock) and no `SYMMETRY`, which TLC cannot use soundly for liveness.
+
+### S3Safety and NoStaleDelete (hold)
+
+The mutex's properties, per slot: every change to a slot's object is a conditional request whose
+condition is what its client had seen (and it touches no other slot), and a renew or release only
+ever extends or deletes a lock the same client acquired. They hold with crashes, skew and freezes
+(`Semaphore`), and also with a lost acquire reply (checked once; see above).
+
+### AtMostN (holds, by construction)
+
+At most N slot objects are live (not expired by global time) at once. This holds because there
+are only N keys: each slot is a lock, and a lock has at most one object. TLC confirms it with
+crashes, skew and freezes, but the property is only as strong as the assumption behind it, that
+every caller uses the same N. `SemaphoreWide` shows the failure the code's comment warns about:
+a client that uses N + 1 slots finds `slot-2` free and is the third live holder.
+
+### NoDoubleSlot (holds, except with lost replies)
+
+A running client never has locks in two slots. A pass stops at its first win, the SDK lease
+renews and releases exactly the slot it won, and a client releases (or loses to a takeover) the
+slot it had before it starts another pass. So it holds in every config without lost replies.
+
+It **fails** when an acquire reply is lost (`SemaphoreLostReply`, no skew, no freezes). Shortest
+counterexample:
+
+1. Client A's pass starts at slot 1 and its create `PUT` lands, but the reply is lost
+   (`lock.go:128`). The AWS SDK's retryer sends the `PUT` again; it gets `PreconditionFailed`,
+   because A's own object is there now.
+2. `Store.TryAcquire` reads slot 1 (`lock.go:137`), sees a live lock (A's own) and returns a
+   `HeldError` (`lock.go:146-147`).
+3. `Semaphore.TryAcquire` records the "holder" and moves on (`semaphore.go:100-101`), creates
+   slot 0 and returns it (`semaphore.go:98-99`).
+
+A now has locks in two slots. Its lease renews and releases slot 0 only, so slot 1 stays in A's
+name, unrenewed, until its lease runs out: one slot fewer for everyone, for up to a TTL (for
+good if the lock has no TTL, as with `dibs acquire --slots N` without `--ttl`). A takeover whose
+reply is lost does the same: the retry gets `PreconditionFailed`, which is `ErrRace`, and the
+pass moves on.
+
+### BeliefAtMostN (fails: the Caveat)
+
+"At most N clients believe they hold a slot" does not hold, for the same reasons as the mutex's
+`MutualExclusion`. Shortest counterexamples:
+
+- **Freeze** (`SemaphoreCaveat`, no skew, TTL 2): A wins slot 0 at time 1, so its deadline is
+  time 3. At time 3 it freezes before it can stop. At time 4 B wins slot 1, and C sees slot 0
+  expired (age 3 > 2) and takes it over. A wakes still believing it holds slot 0: three
+  believers, two slots.
+- **Skew alone** (`SemaphoreSkew`, no freeze, TTL 2): A wins slot 0 at time 1, and C's clock runs
+  one tick ahead. At time 3 A's clock reaches its deadline, but before A stops, B wins slot 1
+  and C, whose clock reads 4, sees slot 0 expired and takes it over.
+
+The weakest assumption under which it holds, found by sweeping skew, freeze and margin over 0..2
+(TTL 3, clock to 6, 3 clients, N = 2, crashes off to keep it quick), is the mutex's rule:
+**`MaxSkew + MaxPause <= Margin`**. The code has `Margin = 0`, so it holds only with no freezes
+and no skew (`SemaphoreSafe`). `SemaphoreMargin` checks skew 1, freeze 1, margin 2, with crashes
+on.
+
+| Margin | holds for (skew, freeze) |
+|---|---|
+| 0 | (0, 0) |
+| 1 | (0, 0), (0, 1), (1, 0) |
+| 2 | every pair with skew + freeze <= 2 |
+
+Measuring the deadline from `acquired_at` (the SDK since #24) removes one cause of the
+mutex's Caveat, request latency before the lease starts, but not the rule: a holder can still
+freeze at its deadline, and a contender's clock can still run ahead.
+
+### Liveness
+
+- `Progress` (holds, `SemaphoreLive`): with no crashes, clients that keep trying and holders that
+  eventually renew or release, someone always gets a slot again. Passes cannot livelock: of two
+  clients racing for a slot, one wins.
+- `NoStarvation` (fails, `SemaphoreStarve`): a particular client is not guaranteed a slot, even
+  with two clients and two slots, so that a slot is always free for it. B keeps beating A to the
+  slot A is about to try: A's create fails because B just took the slot, B releases it, A's
+  `GET` finds it gone (`ErrRace`) and moves on, and B does the same on the next slot. The pass
+  ends in `ErrRace`, A tries again at once, and the cycle repeats forever. Nothing in the code
+  queues waiters and a pass over the slots is not atomic. This needs B to win every race, so in
+  practice the random start slot and the other clients' timing make it vanishingly unlikely; it
+  is a fairness limit, not a safety one.
+
+### NoTakeover and NeverFull (sanity, expected to fail)
+
+With no freezes or skew a client still takes over a crashed holder's slot (`SemaphoreSanity`),
+and both slots are held at once (`SemaphoreFull`). So the configs that pass do not pass because
+nothing ever happens.
+
+## Things in the code this surfaced
+
+- **A lost acquire reply leaves an orphan slot** (`NoDoubleSlot`, above). The caller ends up with
+  two slots and renews one. `FullError.Holders` and the SDK's `HeldError.Owners` can then name
+  the caller itself. The CLI's `release --slots` and `renew --slots` find the slot by owner name
+  (`Semaphore.Find`, the lowest-numbered match), so they can release or renew the orphan rather
+  than the slot `acquire` reported. The mutex has the same step: the retried create reads the
+  caller's own lock and reports it held by the caller, which then waits for its own lease to run
+  out (for ever with no TTL). A fix: in `Store.TryAcquire`, treat a `GET` that returns exactly the
+  lock it tried to write (same owner and `acquired_at`) as a win.
+- **No fairness** (`NoStarvation`, above). `ErrRace` sends the caller straight into another pass
+  with no jitter, and a pass that loses every slot to the same client is reported as `ErrRace` or
+  as "all N slots are held" even when at most one slot was held at any one time.
+- **AtMostN rests on every caller agreeing on N**; nothing in S3 records it (`SemaphoreWide`).

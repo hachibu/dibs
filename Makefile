@@ -81,7 +81,7 @@ api: ## gorelease: VERSION must be a valid bump for the API changes since the la
 	GOPRIVATE=github.com/hachibu/dibs \
 	go run golang.org/x/exp/cmd/gorelease@$(GORELEASE_VERSION) -base=$${base:-none} -version=$$version
 
-tla: $(TLA_JAR) ## Model-check the mutex spec (spec/) with TLC; needs Java 11+, not part of lint
+tla: $(TLA_JAR) ## Model-check the mutex and semaphore specs (spec/) with TLC; needs Java 11+, not part of lint
 	spec/check.sh "$(CURDIR)/$(TLA_JAR)" "$(CURDIR)/.tla/states"
 
 spec-traces: $(TLA_JAR) ## Regenerate the spec behaviours TestSpecTraces replays (needs Java 11+)
