@@ -29,7 +29,7 @@ this file covers how to change it.
 | `make api` | gorelease against the latest tag: lists API changes and fails unless the next release (`BUMP=patch`, the default, or `minor`/`major`) is a valid version for them (enforced from v1). Needs a clean working tree (commit first). |
 | `make vuln` | govulncheck. Runs in CI, not in pre-commit (it needs the network). It also flags the Go standard library, so keep the `go` line in `go.mod` on the latest patch release. |
 | `make fuzz FUZZTIME=1m` | Fuzzes every target. `make fuzz-one PKG=./internal/lock FUZZ=FuzzDecode` fuzzes one. CI fuzzes every target nightly and opens an issue on a crash. |
-| `make tla` | TLC on the TLA+ specs of the mutex and semaphore protocols (`spec/`, see its README); `make tla-mutex` or `make tla-semaphore` checks one. Needs Java 11+; runs in CI (one job per spec), not in pre-commit. |
+| `make tla` | TLC on the TLA+ specs of the mutex and semaphore protocols (`spec/`, see its README); `make tla-mutex` or `make tla-semaphore` checks one, `TLA_ONLY=<regex> make tla` chosen configs. Needs Java 11+; runs in CI in parallel shards gated by one `tla` job, not in pre-commit. |
 | `TestSpecTraces` | In `internal/lock`, part of `make test`. Replays behaviours of the TLA+ spec, written by TLC (`internal/lock/testdata/spectraces/`), against `lock.Store` on `s3test`, and fails at the first step where the code's request, result or S3 object differs from the spec's. |
 | `make spec-traces` | Regenerates that committed corpus (fixed seed, so it is reproducible; needs Java 11+). `make spec-replay` replays a fresh random batch instead; the `tla` CI job runs it with a new seed each time (`SEED=n` repeats one). |
 | `make integration BUCKET=x` | The contract test against a real S3 bucket. Needs AWS credentials. CI runs it nightly and on pushes to `main` once configured (see `docs/ci-aws-setup.md`). |
@@ -52,10 +52,9 @@ skip it with `--no-verify`; fix what it reports.
 3. Write the PR description as release notes: it becomes the GitHub release's notes when the
    PR merges. Use `## Added`, `## Changed`, `## Fixed` and `## Internal` sections, and end
    with a line saying whether the command line or the public Go SDK changed.
-4. The PR needs the required checks (`test`, `lint`, `version`, `tla-mutex`, `tla-semaphore`)
-   to pass. It doesn't need to be up to date with `main`. The TLA+ checks take several
-   minutes: run `make tla` locally first when you change `spec/` or the protocol in
-   `internal/lock`.
+4. The PR needs the required checks (`test`, `lint`, `version`, `tla`) to pass. It doesn't
+   need to be up to date with `main`. `tla` runs TLC only when the PR changes `spec/`, the lock
+   code or the TLA+ tooling, and then takes a few minutes: run `make tla` locally first.
 5. On merge, CI runs `make test`, tags the next version, publishes the GitHub release, and
    checks that `go install github.com/hachibu/dibs/cmd/dibs@<tag>` works and reports that
    version.

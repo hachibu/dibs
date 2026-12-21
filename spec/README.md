@@ -13,10 +13,12 @@ the mutex spec that a Go test replays against the code
 make tla   # downloads the pinned tla2tools.jar into .tla/, then runs spec/check.sh
 ```
 
-`make tla` needs Java 11 or later. CI runs it in the `tla` workflow, one job per spec
-(`make tla-mutex`, `make tla-semaphore`). `check.sh` runs TLC on every config and checks the
-outcome. The "should pass" configs must pass. The others must fail with exactly the expected
-violation, so a change that makes one pass, or fail in a different way, fails the build.
+`make tla` needs Java 11 or later. CI runs it in the `tla` workflow, with the configs split
+into parallel shards (`TLA_ONLY` and `TLA_SKIP` pick configs by regex; `make tla-mutex` and
+`make tla-semaphore` check one spec) and one `tla` job that passes only if all of them did.
+`check.sh` runs TLC on every config and checks the outcome. The "should pass" configs must
+pass. The others must fail with exactly the expected violation, so a change that makes one
+pass, or fail in a different way, fails the build.
 
 ## What is modelled
 

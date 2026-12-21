@@ -3,13 +3,15 @@
 # (each config checks the spec its name starts with) and checks each outcome:
 # the "should pass" configs must pass, and the others must fail with exactly the
 # expected violation, so a change that makes them pass (or fail differently) is caught.
-# Usage: spec/check.sh <path to tla2tools.jar> <metadir> [Mutex|Semaphore]
-# With a spec name, only that spec's configs are checked.
+# Usage: spec/check.sh <path to tla2tools.jar> <metadir> [only [skip]]
+# only, skip: extended regexes over config names. Only configs matching `only` and not
+# matching `skip` are checked ("Mutex" checks the mutex spec's); CI shards them this way.
 set -euo pipefail
 
 jar=${1:?path to tla2tools.jar required}
 meta=${2:?metadir required}
 only=${3:-}
+skip=${4:-}
 cd "$(dirname "$0")"
 
 # config | expected: "pass", or the line TLC prints for the expected violation
@@ -35,12 +37,15 @@ checks=(
 )
 
 failed=0
+ran=0
 for check in "${checks[@]}"; do
   cfg=${check%%|*}
   want=${check#*|}
   spec=Mutex
   [[ $cfg == Semaphore* ]] && spec=Semaphore
-  [[ -n $only && $spec != "$only" ]] && continue
+  [[ -n $only && ! $cfg =~ $only ]] && continue
+  [[ -n $skip && $cfg =~ $skip ]] && continue
+  ran=$((ran + 1))
   log=$(mktemp)
   start=$SECONDS
   set +e
@@ -72,5 +77,10 @@ for check in "${checks[@]}"; do
   fi
   rm -f "$log"
 done
+
+if [[ $ran -eq 0 ]]; then
+  echo "FAIL no config matches only='${only}' skip='${skip}'"
+  exit 1
+fi
 
 exit "$failed"
